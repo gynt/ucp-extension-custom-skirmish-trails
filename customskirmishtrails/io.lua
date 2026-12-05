@@ -145,6 +145,9 @@ local HEADERS_EXTRA = {
   "difficulty_scaling",
   "unit_limit",
   "scenario_briefing",
+  "scenario_player_name",
+  "scenario_campfire",
+  "player_tax",
 }
 
 ---@alias binary 0|1
@@ -285,6 +288,9 @@ local HEADERS_TYPES = {
   ["difficulty_scaling"] = "string",
   ["unit_limit"] = "string",
   ["scenario_briefing"] = "string",
+  ["scenario_player_name"] = "string",
+  ["scenario_campfire"] = "string",
+  ["player_tax"] = "integer",
   ["icon_locked"] = "integer",
   ["icon_available"] = "integer",
   ["icon_won"] = "integer",
@@ -302,6 +308,7 @@ local ALLOW_NIL = {
   ["player8_name"] = true,
   ["player1_lord"] = true,
   ["player1_skip_start_units"] = true,
+  ["player_tax"] = true,
   ["icon_locked"] = true,
   ["icon_available"] = true,
   ["icon_won"] = true,

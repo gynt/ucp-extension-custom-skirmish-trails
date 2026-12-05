@@ -271,6 +271,11 @@
             "enum": ["main", "side"],
             "default": "main"
           },
+          "label": {
+            "description": "Shown in place of the mission's number in the trail screen's title, for example 5b for 5b. <mission name>. Omitted: the mission's number.",
+            "type": "string",
+            "minLength": 1
+          },
           "end": {
             "description": "true for a main node whose win ends the trail; several nodes can be ends, and nothing may require one. Without any true the end is the one main node no other node requires (a route by number: its last mission) that isn't false; when there is none, the trail has no end yet.",
             "type": "boolean"

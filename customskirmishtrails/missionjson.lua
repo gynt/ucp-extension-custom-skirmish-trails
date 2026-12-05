@@ -86,7 +86,7 @@ end
 
 local STRUCTURED_FIELDS = {
   ["$schema"] = true, format = true, map_name = true, mission_name = true, mission_type = true,
-  difficulty_scaling = true, unit_limit = true, scenario_briefing = true, text_description = true, advantage = true,
+  difficulty_scaling = true, unit_limit = true, scenario_briefing = true, scenario_player_name = true, scenario_campfire = true, player_tax = true, text_description = true, advantage = true,
   start_mode = true, players = true, extra = true,
 }
 for _, group in ipairs(GROUPS) do
@@ -181,7 +181,8 @@ function missionjson.toRow(data, reverseMapping, file)
   local cells = {}
   cells.map_name = cellOf(data.map_name, file .. ": map_name")
   cells.mission_name = cellOf(data.mission_name, file .. ": mission_name")
-  for _, column in ipairs({ "mission_type", "difficulty_scaling", "scenario_briefing" }) do
+  for _, column in ipairs({ "mission_type", "difficulty_scaling", "scenario_briefing", "scenario_player_name", "scenario_campfire",
+    "player_tax" }) do
     cells[column] = cellOf(data[column], file .. ": " .. column)
   end
   cells.unit_limit = unitLimitCell(data.unit_limit, file .. ": unit_limit")

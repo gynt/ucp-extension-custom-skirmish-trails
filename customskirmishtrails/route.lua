@@ -341,6 +341,9 @@ local function parse(value, count)
     if entry["end"] ~= nil and type(entry["end"]) ~= "boolean" or entry["end"] and kind == "side" then
       return nil, string.format("node '%s': end must be true or false, and only a main mission can be the end", id)
     end
+    if entry.label ~= nil and (type(entry.label) ~= "string" or entry.label == "") then
+      return nil, string.format("node '%s': label must be a text", id)
+    end
     local unlock, reward, problem
     if entry.unlock ~= nil then
       local problems = {}
@@ -357,7 +360,8 @@ local function parse(value, count)
       rewards = true
     end
     local node = { id = id, row = mission and mission - 1, side = kind == "side", requires = requires,
-      requiresAny = requiresAny, unlock = unlock, reward = reward, file = entry.file, position = position }
+      requiresAny = requiresAny, unlock = unlock, reward = reward, file = entry.file, position = position,
+      label = entry.label }
     node.ending, node.notEnd = entry["end"] == true, entry["end"] == false
     marked = marked or entry["end"] ~= nil
     if node.ending then

@@ -167,6 +167,22 @@ local TEXT_SITES = {
   extremeTrail = { title = { 0xD47, "8B 0D ? ? ? ?" }, year = { 0xDF9, "A1 ? ? ? ?" },
     date = { 0xE98, "8B 15 ? ? ? ?" }, done = { 0xF82, "B9 ? ? ? ?" } },
 }
+-- The same copies draw the mission number, the year and the era after the year with the text
+-- writer (thiscall: number or text, x, y, align, color, font, append, 0; ret 0x20): "mov ecx,
+-- textWriter / mov [..], 1 / call drawNumber", "push x / mov ecx, textWriter / call drawNumber" and
+-- "mov ecx, textWriter / call drawString". Each site ends with its call. drawNumber writes the number
+-- as text and ends with "call drawString / pop esi / ret 0x20", passing on its other arguments.
+local TITLE_DRAW_SITES = {
+  firstEditionTrail = { number = 0x422, year = 0x4E6, era = 0x53E },
+  warchestTrail = { number = 0x8C8, year = 0x98D, era = 0x9E5 },
+  extremeTrail = { number = 0xD71, year = 0xE36, era = 0xE8E },
+}
+local TITLE_DRAW_BYTES = {
+  number = "B9 ? ? ? ? C7 05 ? ? ? ? 01 00 00 00 E8 ? ? ? ?",
+  year = "50 B9 ? ? ? ? E8 ? ? ? ?",
+  era = "B9 ? ? ? ? E8 ? ? ? ?",
+}
+local DRAW_NUMBER_PASS = { offset = 0x39, bytes = "E8 ? ? ? ? 5E C2 20 00" }
 patches.TITLE_ANCHOR = { x = 10, y = 16 }
 patches.YEAR_ANCHOR = { x = 16, y = 48 }
 patches.DATE_ANCHOR = { x = 690, y = 16 }
@@ -257,6 +273,9 @@ local MONTHS_TAKEN_SITES = {
   warchestTrail = { fn = "win", offset = 0x1FF, bytes = "2B 05 ? ? ? ? 8B 0C BD ? ? ? ?" },
   extremeTrail = { fn = "win", offset = 0x1DA, bytes = "2B 05 ? ? ? ? 8B 0C 95 ? ? ? ?" },
 }
+-- eventyears sets a map's start year below 1000 to 1181, so every date played is at least 12000
+-- months: months taken of this many or more are a date counted from 0, not a mission's months.
+patches.DATE_MONTHS = 12000
 
 -- The end of the loop that gives every AI player its name ("cmp esi, end / jl loop").
 local AINAMES_EXIT_SITE = { fn = "ainames", offset = 0x30D, bytes = "81 FE ? ? ? ? 0F 8C F7 FC FF FF 5F 5E C3" }
@@ -594,6 +613,107 @@ function patches.shiftTrailTexts(trailName, origin)
   return shifts, sites.year ~= nil
 end
 
+local function callTarget(call)
+  return (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF
+end
+
+---The calls in `trailName`'s render code that draw the mission number, the year and the era
+---({ number, year, era }), drawNumber and drawString; nil when the game code differs. Found once per
+---trail, before the year line and the labels redirect these calls.
+local titleDrawsFound = {}
+local function titleDraws(trailName)
+  local found = titleDrawsFound[trailName]
+  if found ~= nil then return found.calls, found.drawNumber, found.drawString end
+  local calls = {}
+  for name, offset in pairs(TITLE_DRAW_SITES[trailName]) do
+    local bytes = TITLE_DRAW_BYTES[name]
+    local site = siteAddress({ fn = "render", offset = offset, bytes = bytes }, trailName .. " title")
+    if site == nil then return nil end
+    calls[name] = site + select(2, bytes:gsub("%S+", "")) - 5
+  end
+  local drawNumber, drawString = callTarget(calls.number), callTarget(calls.era)
+  local pass = drawNumber + DRAW_NUMBER_PASS.offset
+  if callTarget(calls.year) ~= drawNumber or not matches(pass, DRAW_NUMBER_PASS.bytes)
+      or callTarget(pass) ~= drawString then
+    log(WARNING, "unexpected game code for " .. trailName .. " title")
+    return nil
+  end
+  titleDrawsFound[trailName] = { calls = calls, drawNumber = drawNumber, drawString = drawString }
+  return calls, drawNumber, drawString
+end
+
+local function redirectCalls(calls, targets)
+  local sites = {}
+  for name in pairs(targets) do table.insert(sites, { address = calls[name], size = 5 }) end
+  patches.guarded(sites, function()
+    for name, target in pairs(targets) do
+      core.writeCodeInteger(calls[name] + 1, core.getRelativeAddress(calls[name], target, -5))
+    end
+  end)
+end
+
+---`trailName`'s title shows the text of `labels` (mission number -> UTF-8 text) in place of that
+---mission's number; the other missions keep their number.
+function patches.labelMissions(trailName, labels)
+  local modifier = modules.textResourceModifier
+  local calls, drawNumber, drawString = titleDraws(trailName)
+  if calls == nil or modifier.TransformText == nil then return false end
+  local capacity = patches.CAPACITY[trailName]
+  local texts = core.allocate(4 * capacity, true)
+  -- the game's text encoding is known once its texts are loaded (afterInit)
+  hooks.registerHookCallback("afterInit", function()
+    for mission, label in pairs(labels) do
+      local text = modifier:TransformText(label)
+      local address = core.allocate(#text + 1, true)
+      core.writeString(address, text)
+      core.writeInteger(texts + 4 * (mission - 1), address)
+    end
+  end)
+  local stub = core.allocateAssembly([[
+    mov eax, dword [esp + 4]
+    dec eax
+    cmp eax, CAPACITY
+    jae game
+    mov eax, dword [eax*4 + TEXTS]
+    test eax, eax
+    jz game
+    mov dword [esp + 4], eax
+    jmp near DRAW_STRING
+  game:
+    jmp near DRAW_NUMBER
+  ]], { CAPACITY = capacity, TEXTS = texts, DRAW_STRING = drawString, DRAW_NUMBER = drawNumber })
+  redirectCalls(calls, { number = stub })
+end
+
+local yearStubs = nil -- { year, era }: the draws of the year and its era, skipped for year 0
+
+---`trailName`'s title draws no year line for a mission of year 0.
+function patches.hideYearZero(trailName)
+  local calls, drawNumber, drawString = titleDraws(trailName)
+  if calls == nil then return false end
+  if yearStubs == nil then
+    local noYear = core.allocate(4, true)
+    yearStubs = {
+      year = core.allocateAssembly([[
+        cmp dword [esp + 4], 0
+        sete byte [NO_YEAR]
+        je skip
+        jmp near DRAW_NUMBER
+      skip:
+        ret 0x20
+      ]], { NO_YEAR = noYear, DRAW_NUMBER = drawNumber }),
+      era = core.allocateAssembly([[
+        cmp byte [NO_YEAR], 0
+        jne skip
+        jmp near DRAW_STRING
+      skip:
+        ret 0x20
+      ]], { NO_YEAR = noYear, DRAW_STRING = drawString }),
+    }
+  end
+  redirectCalls(calls, yearStubs)
+end
+
 ---Lets each trail draw "trail finished" where the returned table says (4-byte x and y per trail,
 ---in the order of TRAIL_INDEX; the game's place at first), or nil. `trailType` is the address of the
 ---trail shown.
@@ -752,9 +872,36 @@ function patches.monthsTaken(trailName)
   return site and core.readInteger(site + 9) or nil
 end
 
+---For a count below 0, which a scenario map dated before its mission's trail date gives, or of
+---DATE_MONTHS or more, a mission's win keeps the months its row holds, or counts 0 months when the
+---row was not played or a chicken skipped it.
+function patches.guardMonthsTaken()
+  local sites = {}
+  for trailName, site in pairs(MONTHS_TAKEN_SITES) do
+    local address = siteAddress(site, trailName .. " months taken")
+    if address == nil then return false end
+    table.insert(sites, { address = address, size = 6 })
+  end
+  patches.guarded(sites, function()
+    for _, site in ipairs(sites) do
+      local address = site.address
+      -- the SIB byte and array of the game's "mov reg, [row*4 + monthsTaken]" after the site
+      local row, taken = core.readByte(address + 8) & 0xFF, core.readInteger(address + 9)
+      core.insertCode(address, 6, {
+        0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
+        0x3D, core.itob(patches.DATE_MONTHS),                 -- cmp eax, DATE_MONTHS
+        0x72, 0x0D,                                           -- jb +13 (unsigned: 0 to DATE_MONTHS - 1)
+        0x8B, 0x04, row, core.itob(taken),                    -- mov eax, [row*4 + monthsTaken]
+        0x85, 0xC0,                                           -- test eax, eax
+        0x7D, 0x02,                                           -- jge +2
+        0x33, 0xC0,                                           -- xor eax, eax
+      })
+    end
+  end)
+end
+
 ---Sets the date each trail starts in. `dates` maps trail names to a date in months (year * 12 +
----month - 1), or nil to keep the game's own date. A mission's win then counts no months below 0,
----which a scenario map dated before its mission's trail date would give.
+---month - 1), or nil to keep the game's own date.
 function patches.setStartDates(dates)
   if next(dates) == nil then return end
   local months = {}
@@ -766,11 +913,6 @@ function patches.setStartDates(dates)
   local warchest = siteAddress(DATES_WARCHEST_SITE, "the Warchest trail's start date")
   local extreme = siteAddress(DATES_EXTREME_SITE, "the Extreme trail's start date")
   local defaults = locate("configdefaults")
-  local taken = {}
-  for trailName, site in pairs(MONTHS_TAKEN_SITES) do
-    taken[trailName] = siteAddress(site, trailName .. " months taken")
-    if taken[trailName] == nil then return false end
-  end
   if first == nil or warchest == nil or extreme == nil or defaults == nil then return false end
   local extremeStore = core.AssemblyLambda("mov dword [ecx + YEAR_FIELD], MONTHS", {
     YEAR_FIELD = 0x22D8, MONTHS = months.extremeTrail,
@@ -781,9 +923,6 @@ function patches.setStartDates(dates)
     { address = extreme, size = 6 },
     { address = defaults, size = 30 },
   }
-  for _, address in pairs(taken) do
-    table.insert(sites, { address = address, size = 6 })
-  end
   patches.guarded(sites, function()
     core.insertCode(extreme, 6, { extremeStore })
     core.writeCodeInteger(first + DATES_FIRST_SITE.immOffset, months.firstEditionTrail)
@@ -791,13 +930,6 @@ function patches.setStartDates(dates)
     core.writeCodeInteger(defaults + 6, months.firstEditionTrail)
     core.writeCodeInteger(defaults + 16, months.warchestTrail)
     core.writeCodeInteger(defaults + 26, months.extremeTrail)
-    for _, address in pairs(taken) do
-      core.insertCode(address, 6, {
-        0x2B, 0x05, core.itob(core.readInteger(address + 2)), -- sub eax, [missionStart]
-        0x7D, 0x02,                                           -- jge +2
-        0x33, 0xC0,                                           -- xor eax, eax
-      })
-    end
   end)
   local function date(value)
     return string.format("%d/%d", value % 12 + 1, value // 12)
@@ -895,6 +1027,10 @@ end
 
 -- Player names ---------------------------------------------------------------------------
 
+-- The native trail setup copies the profile name into the first long name slot.
+local PROFILE_NAME_SITE = { fn = "setup", offset = 0x96,
+  bytes = "6A 00 B9 ? ? ? ? E8 ? ? ? ? BA ? ? ? ? 8A 08 88 0A 03 C7 03 D7 84 C9 75 F4" }
+
 local function nameArrays()
   if state.names == nil then
     local sync = locate("syncnames")
@@ -908,6 +1044,16 @@ local function nameArrays()
   return state.names
 end
 
+function patches.bindScenarioPlayerName()
+  local site = siteAddress(PROFILE_NAME_SITE, "the player profile name")
+  local arrays = nameArrays()
+  if site == nil or not arrays or core.readInteger(site + 13) ~= arrays.long + NAME_STRIDE then return false end
+  local getter = (site + 12 + core.readInteger(site + 8)) & 0xFFFFFFFF
+  -- UserTextHandler::getTextArrayPointer(0) returns the first text field of the handler.
+  if not matches(getter, "8B 44 24 04 69 C0 FA 00 00 00 8D 84 08 50 01 00 00 C2 04 00") then return false end
+  state.profileName = core.readInteger(site + 3) + core.readInteger(getter + 13)
+end
+
 local function writeName(address, text, size)
   local bytes = text
   if #bytes > size - 1 then
@@ -917,16 +1063,20 @@ local function writeName(address, text, size)
   core.writeByte(address + #bytes, 0)
 end
 
----Writes the names a mission entry gives its players into the game's two name tables.
-function patches.applyPlayerNames(entry)
-  if entry == nil or not state.names or modules.textResourceModifier.TransformText == nil then
-    return
-  end
+---Writes a mission's names into both name tables, using the profile for an unnamed `humanSlot`.
+function patches.applyPlayerNames(entry, humanSlot)
   local arrays = state.names
+  if entry == nil or not arrays then return end
+  local modifier = modules.textResourceModifier
   for player = 1, 8 do
     local name = entry[string.format("player%d_name", player)]
+    local text
     if type(name) == "string" and name ~= "" then
-      local text = modules.textResourceModifier:TransformText(name)
+      if modifier.TransformText ~= nil then text = modifier:TransformText(name) end
+    elseif player == humanSlot and state.profileName ~= nil then
+      text = core.readString(state.profileName)
+    end
+    if text ~= nil then
       writeName(arrays.long + player * NAME_STRIDE, text, NAME_STRIDE)
       writeName(arrays.short + player * SHORT_NAME_STRIDE, text, SHORT_NAME_STRIDE)
     end

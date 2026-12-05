@@ -19,7 +19,9 @@ local SELECT_STORES = {
   extremeTrail = { fn = "win", offset = 0x2A1, bytes = "89 15 ? ? ? ? 66 85 C9", register = "EDX" },
 }
 -- Every win of a trail mission, a replay and the end included, reaches "cmp row, [furthest]" before
--- the game branches on them.
+-- the game branches on them, after it stored the months the mission took when they are fewer than
+-- its months taken or these are negative (-1 before it is played, -1200 when a chicken skipped it).
+-- The trail screen spends a chicken for each -1200, so a skipped mission's win gives it back.
 local WIN_COMPARES = {
   firstEditionTrail = { fn = "win", offset = 0x34E, bytes = "3B 0D ? ? ? ? 7C 11" },
   warchestTrail = { fn = "win", offset = 0x2EC, bytes = "3B 3D ? ? ? ? 7C 11" },
@@ -123,6 +125,35 @@ local function winStore(trail, purpose)
   return state
 end
 
+---Calls before the compare of the won row of `state`'s trail with its furthest row, once: with a
+---route the row is passed, its win kept and an end ends the trail; a win before the furthest row,
+---which doesn't reach the win store, saves the progress file. False when the site is not found.
+local function hookWins(state, purpose)
+  if state.winsHooked then return true end
+  local compare = patches.siteAddress(WIN_COMPARES[state.trail], purpose)
+  if compare == nil then return false end
+  local won = patches.luaStub(function(registers)
+    local row = core.readInteger(state.selected)
+    local r = state.route
+    if r ~= nil then
+      r:pass(row)
+      recordWin(state, row)
+      if state.endAt ~= nil then
+        state.endAt(r:isEnd(row) and row or r.count - 1)
+      end
+    end
+    local furthest = core.readInteger(state.furthest)
+    if state.path ~= nil and row < furthest then
+      saveProgress(state, math.min(furthest, state.count))
+    end
+    return registers
+  end)
+  -- the call runs before the compare, so the branch after it reads the compare's flags
+  core.insertCode(compare, 6, { core.callTo(won) }, nil, "after")
+  state.winsHooked = true
+  return true
+end
+
 local function onChicken()
   local trail = memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)]
   local state = trail and stores[trail]
@@ -176,16 +207,17 @@ end
 
 ---Keeps the furthest row and the months taken of `trail` in the user data file `path` instead of
 ---the game's own progress; the game's dates of the trail follow them. The game's config saves the
----game's own rows, as loaded at startup.
-function progress.install(trail, path, count)
+---game's own rows, as loaded at startup. `start`: the trail's start date in months; `chicken`: the
+---months a chicken skip adds.
+function progress.install(trail, path, count, start, chicken)
   local state = winStore(trail, "the trail's own progress file")
   local months = patches.monthsTaken(trail)
   if state == nil or months == nil or not hookChicken() then return false end
-  state.count = count
-  state.path = path
   state.months = months
   local config = configRows(state)
-  if config == nil then return false end
+  if config == nil or not hookWins(state, "the trail's own progress file") then return false end
+  state.count = count
+  state.path = path
   local monthsSize = patches.CAPACITY[trail] * 4
   local own = core.allocate(8 + monthsSize, true)
 
@@ -199,10 +231,22 @@ function progress.install(trail, path, count)
     local value, taken = readProgress(state.path, count)
     core.writeInteger(state.furthest, value)
     core.writeInteger(state.selected, math.min(value, count - 1))
+    -- months taken that are a date hold the date at the win: the months from the row's date, or 0
+    -- months when that is no count
+    local date, repaired = start, false
     for row = 0, patches.CAPACITY[trail] - 1 do
-      core.writeInteger(months + row * 4, taken[row + 1] or -1)
+      local rowMonths = taken[row + 1] or -1
+      if rowMonths >= patches.DATE_MONTHS then
+        local played = rowMonths - date
+        rowMonths, repaired = (played >= 0 and played < patches.DATE_MONTHS) and played or 0, true
+      end
+      core.writeInteger(months + row * 4, rowMonths)
+      date = date + (rowMonths == -1200 and chicken or math.max(rowMonths, 0))
     end
     recomputeDates(trail)
+    if repaired then
+      saveProgress(state, value)
+    end
   end)
 end
 
@@ -260,25 +304,12 @@ function progress.installRoute(trail, r)
   local selectSite = SELECT_STORES[trail]
   local selected = memory.TRAIL_PROGRESS_ADDRESSES[trail]
   local select = patches.siteAddress(selectSite, "side missions")
-  local compare = patches.siteAddress(WIN_COMPARES[trail], "trail results")
-  if selected == nil or select == nil or compare == nil or not hookChicken()
-      or core.readInteger(select + 2) ~= selected then
+  if selected == nil or select == nil or not hookChicken() or core.readInteger(select + 2) ~= selected then
     return false
   end
   local state = winStore(trail, "side missions")
-  if state == nil then return false end
+  if state == nil or not hookWins(state, "trail results") then return false end
   patches.apply("Player facts for trail route results", unitlimits.bindPlayerFacts)
-  local won = patches.luaStub(function(registers)
-    local row = core.readInteger(state.selected)
-    r:pass(row)
-    recordWin(state, row)
-    if state.endAt ~= nil then
-      state.endAt(r:isEnd(row) and row or r.count - 1)
-    end
-    return registers
-  end)
-  -- the call runs before the compare, so the branch after it reads the compare's flags
-  core.insertCode(compare, 6, { core.callTo(won) }, nil, "after")
   core.detourCode(function(registers)
     if r.graph then
       registers[selectSite.register] = r:suggest()
@@ -288,6 +319,21 @@ function progress.installRoute(trail, r)
   -- the trail's wins and chickens come after afterInit, when the game has loaded its progress
   hooks.registerHookCallback("afterInit", function()
     r:readFiles()
+    if state.path ~= nil then
+      -- a won mission's chicken skip mark becomes 0 months, as for a row kept without its months
+      local repaired = false
+      for row = 0, r.count - 1 do
+        local address = state.months + row * 4
+        if r.results[r.rows[row].id] ~= nil and core.readInteger(address) == -1200 then
+          core.writeInteger(address, 0)
+          repaired = true
+        end
+      end
+      if repaired then
+        recomputeDates(trail)
+        saveProgress(state, math.min(core.readInteger(state.furthest), state.count))
+      end
+    end
     state.route = r
     r:seed(core.readInteger(state.furthest))
     state.gameRows = { furthest = core.readInteger(state.furthest), selected = core.readInteger(state.selected) }

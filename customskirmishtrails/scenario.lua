@@ -29,6 +29,7 @@ local unitlimits = require("customskirmishtrails.unitlimits")
 local description = require("customskirmishtrails.description")
 local common = require("customskirmishtrails.common")
 local buildings = require("customskirmishtrails.buildings")
+local campfire = require("customskirmishtrails.campfire")
 
 local scenario = {}
 
@@ -205,6 +206,15 @@ local EXPLODE_WORK_SIZE = 0x8DD8 -- as the game allocates it
 local PARAM = { input = 0x0C, output = 0x18, mode = 0x24, crc = 0x28, overflow = 0x30, size = 0x34 }
 local PARAM_MODE_DECODE = 2
 
+-- The start setup, after the map has loaded, sets each player's taxes to 3 (no taxes) and rations
+-- to 2, then reads the human player's rations: "mov [esi + 0xE0], 3 / mov [esi + 0xE4], 2 / mov
+-- edx, [humanSlot] / imul edx, edx, player size / mov eax, [edx + player 0's rations]". The taxes
+-- are the int before the rations. The tax slider's levels are 0 .. MAX_TAX.
+local START_TAXES = "C7 86 E0 00 00 00 03 00 00 00 C7 86 E4 00 00 00 02 00 00 00 8B 15 I(? ? ? ?)"
+  .. " 69 D2 F4 39 00 00 8B 82 I(? ? ? ?)"
+local TAXES_FROM_RATIONS = -4
+local MAX_TAX = 11
+
 local bindings = nil
 local mapLookup = nil
 local mapReader = nil -- { open, read, seek, close, path, buffer } once the map lookup is bound
@@ -253,6 +263,8 @@ end
 
 local MISSION_TYPES = { skirmish = true, scenario = true, skirmish_scenario = true }
 local DIFFICULTY_SCALINGS = { vanilla = true, none = true }
+local PLAYER_NAMES = { map = true, profile = true }
+local CAMPFIRES = { keep = true, signpost = true }
 -- the sync mode the map of each scenario mission_type loads with
 local TYPE_SYNC_MODE = { scenario = SYNC_MODE_SINGLE_PLAYER, skirmish_scenario = SYNC_MODE_SKIRMISH }
 
@@ -352,6 +364,7 @@ local function resolve()
     menuSwitchDelay = found.listFaded[1],
     currentView = found.restart[1],
     resetGame = core.exposeCode(found.restart.address + RESTART_CALL_END + found.restart[2], 0, 0),
+    resetAddress = found.restart.address + RESTART_CALL_END + found.restart[2],
     listReparse = found.listFaded[2],
     gameMode = gameMode,
     wonPrepare = found.wonPrepare.address,
@@ -783,6 +796,40 @@ local function setSession(trailName, index, entry, fileName)
   core.writeByte(b.cap, active and unitlimits.policy(entry) ~= nil and 1 or 0)
 end
 
+---scenario_campfire of `entry` ("keep" when empty or unknown) for `trailName` mission `index`.
+local function applyCampfire(entry, trailName, index, loaded)
+  local mission = string.format("%s mission %s", tostring(trailName), tostring(index))
+  local mode = choice(entry, "scenario_campfire", CAMPFIRES, "keep")
+  if mode == nil then
+    log(WARNING, string.format("%s: unknown scenario_campfire '%s'; keep is used", mission,
+      tostring(entry.scenario_campfire)))
+    mode = "keep"
+  end
+  campfire.apply(mode, core.readInteger(bindings.humanSlot), loaded, mission)
+end
+
+---player_tax of `mission`: the human player's tax level once its map has loaded.
+local function applyTax(b, mission)
+  local value = mission.entry.player_tax
+  if value == nil then return end
+  local where = string.format("%s mission %d", mission.trailName, mission.index)
+  local tax = math.tointeger(tonumber(value))
+  if tax == nil or tax < 0 or tax > MAX_TAX then
+    log(WARNING, string.format("%s: player_tax %s is not a tax level 0-%d; ignored", where, tostring(value), MAX_TAX))
+  elseif b.taxes == nil then
+    log(WARNING, where .. ": player_tax, and the start taxes of trail scenarios are switched off")
+  else
+    core.writeInteger(b.taxes + core.readInteger(b.humanSlot) * PLAYER_SIZE, tax)
+  end
+end
+
+---Binds the players' taxes (START_TAXES); false when the start setup reads another human slot.
+local function bindTaxes(b)
+  local _, slot, rations = patches.extract(START_TAXES)
+  if slot == nil or slot ~= b.humanSlot then return false end
+  b.taxes = rations + TAXES_FROM_RATIONS
+end
+
 local TRAIL_INDEX = {}
 for index, name in pairs(memory.TRAIL_TYPES) do
   TRAIL_INDEX[name] = index
@@ -808,8 +855,17 @@ local function launch(b, mission, how)
   writeName(b.chosenMap, mission.fileName)
   core.writeInteger(b.difficulty, DIFFICULTY_NORMAL)
   b.launcher(how)
+  -- scenario_player_name "profile": the human player keeps the profile name instead of the map's
+  local profileSlot = nil
+  if choice(mission.entry, "scenario_player_name", PLAYER_NAMES, "map") == "profile" then
+    profileSlot = core.readInteger(b.humanSlot)
+  end
+  patches.applyPlayerNames(mission.entry, profileSlot)
   patches.moveScenarioDate(mission.trailName, mission.index)
   buildings.apply(mission.entry)
+  -- scenario_campfire "signpost": the human player's peasants gather at a signpost
+  applyCampfire(mission.entry, mission.trailName, mission.index, false)
+  applyTax(b, mission)
   -- scenario_briefing: the mission's own briefing text instead of the map's description
   local briefing = mission.entry.scenario_briefing
   if type(briefing) == "string" and briefing ~= "" then
@@ -1038,6 +1094,13 @@ local function installSessionEnd(b)
       setSession()
     end
     recountDeer(b)
+    local current = session()
+    local trailName, index = trailStateMission()
+    if current ~= nil then
+      trailName, index = current.trailName, current.index
+    end
+    local missions = trailName ~= nil and trailOf(trailName) or nil
+    applyCampfire(missions and missions[index] or nil, trailName, index, true)
     return registers
   end, b.saveLoaded, SAVE_LOADED_SIZE)
 end
@@ -1202,9 +1265,9 @@ end
 
 ---Installs scenario missions. `missionsOf(trailName)` gives a trail's missions (1-based);
 ---`briefingGold` is true when the briefing's gold lines are installed, which a scenario
----mission's briefing gold needs. Returns true when they can be played and whether the Start
----hook was installed.
-function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
+---mission's briefing gold needs; `campfires` is true when a mission sets scenario_campfire.
+---Returns true when they can be played and whether the Start hook was installed.
+function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold, campfires)
   if not (scenarios or maps or limits) then return true, false end
   trailOf = missionsOf
   if maps or scenarios then
@@ -1220,6 +1283,9 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
     ready, result = patches.apply("Scenario trail missions", function()
       return resolve() or false
     end)
+  end
+  if ready then
+    patches.apply("Player profile name in trail scenarios", patches.bindScenarioPlayerName)
   end
   -- The Start hook also stops an unavailable custom mission from running as a skirmish.
   local started = patches.apply("Custom trail Start control", installStartHook)
@@ -1251,6 +1317,8 @@ function scenario.enable(missionsOf, scenarios, maps, limits, briefingGold)
   if not installed then return false, true end
   patches.apply("Door previews at a scenario mission's Start", bindListSelection, result)
   bindings = result
+  patches.apply("Start taxes in trail scenarios", bindTaxes, result)
+  if campfires then campfire.enable(result.resetAddress) end
   return true, true
 end
 

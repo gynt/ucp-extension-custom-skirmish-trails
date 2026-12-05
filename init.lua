@@ -340,6 +340,7 @@ local function missionOptions(trailEntries, trailSettings)
     for _, entry in ipairs(entries) do
       requested.scenarios = requested.scenarios or scenario.isScenario(entry)
       requested.limits = requested.limits or (entry.unit_limit ~= nil and entry.unit_limit ~= "")
+      requested.campfires = requested.campfires or (entry.scenario_campfire ~= nil and entry.scenario_campfire ~= "")
       requested.lord = requested.lord or (entry.player1_lord ~= nil and entry.player1_lord ~= "")
       requested.troops = requested.troops or tonumber(entry.player1_skip_start_units) == 1
       requested.mode = requested.mode or entry.start_levels ~= nil
@@ -463,7 +464,8 @@ return {
         if settings.id ~= nil then
           patches.apply(trail.type .. " trail progress", function()
             if memory.bindProgress(trail.name) == nil then return false end
-            return progress.install(trail.name, stateFile("progress", settings), missionCounts[trail.name])
+            return progress.install(trail.name, stateFile("progress", settings), missionCounts[trail.name],
+              startDates[trail.name] or patches.VANILLA_START_MONTHS[trail.name], settings.chickenMonths or 1200)
           end)
         end
         local okRoute, sides = pcall(installRoute, trail, settings, missionCounts[trail.name])
@@ -473,6 +475,14 @@ return {
           sides = nil
         end
         routes[trail.name] = sides
+        patches.apply(trail.type .. " trail year line", patches.hideYearZero, trail.name)
+        local labels = {}
+        for row = 0, sides and sides.count - 1 or -1 do
+          labels[row + 1] = sides.rows[row].label
+        end
+        if next(labels) ~= nil then
+          patches.apply(trail.type .. " trail mission labels", patches.labelMissions, trail.name, labels)
+        end
         if sides ~= nil and #sides.ends == 0 then
           patches.apply(trail.type .. " trail end", patches.keepTrailOpen, trail.name)
         elseif sides ~= nil and #sides.ends > 1 then
@@ -516,6 +526,7 @@ return {
       patches.apply("Trail mission names", interface.redirectMissionNames)
     end
     patches.apply("Custom trail start dates", patches.setStartDates, startDates)
+    patches.apply("Trail months taken", patches.guardMonthsTaken)
     if next(chickenMonths) ~= nil then
       patches.apply("Custom trail chicken months", patches.setChickenMonths, chickenMonths)
     end
@@ -587,7 +598,7 @@ return {
         end
       end
       local _, startInstalled = scenario.enable(function(trailName) return REGISTRY[trailName] end,
-        requested.scenarios, maps, requested.limits, briefingGold)
+        requested.scenarios, maps, requested.limits, briefingGold, requested.campfires)
       if requested.scenarios and next(startDates) ~= nil then
         patches.apply("Trail dates in scenario missions", patches.bindScenarioDates, startDates)
       end

@@ -81,6 +81,28 @@
         }
       ]
     },
+    "scenario_player_name": {
+      "description": "Scenario and skirmish_scenario missions only. map (the default): the human player has the name the map saved. profile: the human player has the player's profile name. A player name the mission gives wins over both.",
+      "type": "string",
+      "enum": [
+        "map",
+        "profile"
+      ]
+    },
+    "scenario_campfire": {
+      "description": "Scenario and skirmish_scenario missions only. keep (the default): the game's own campfire at the keep. signpost: when the human player has no keep, his peasants gather at the signpost nearest his stockpile and take jobs and join the army from there; food, taxes at the map's tax setting and popularity work as with a keep, and peasants leave when popularity is low, but no new peasants arrive.",
+      "type": "string",
+      "enum": [
+        "keep",
+        "signpost"
+      ]
+    },
+    "player_tax": {
+      "description": "Scenario and skirmish_scenario missions only: the human player's tax level at the start, as on the game's tax slider: 0-2 bribes, 3 no taxes (the game's start), 4 low taxes, up to 11. Omit to keep the game's start.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 11
+    },
     "scenario_briefing": {
       "description": "Scenario missions only: the game's briefing text for this mission, shown instead of the map's own description, at most 999 bytes. A language file can give its own; omit to keep the map's text.",
       "type": "string"
