@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/gynt/ucp-extension-custom-skirmish-trails/resources/mission.schema.json",
-  "title": "Custom Skirmish Trails: mission file (format 1)",
+  "title": "Custom Skirmish Trails: mission file (formats 1 and 2)",
   "description": "One mission of a trail, the same data as one line of the trail csv file. Use tools/convert_trail.py to switch formats.",
   "type": "object",
   "properties": {
@@ -10,8 +10,8 @@
       "type": "string"
     },
     "format": {
-      "description": "Required mission file format number, currently 1.",
-      "const": 1
+      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules.",
+      "enum": [1, 2]
     },
     "map_name": {
       "description": "Required map filename for the mission, with or without .map; scenario maps use a bare Latin-1 filename of at most 200 bytes.",
@@ -330,6 +330,14 @@
       },
       "additionalProperties": false
     },
+    "win": {
+      "description": "Format 2: who wins once a condition holds, as { \"when\": condition, \"players\": players } (you when players is left out); the game's own win still counts. Conditions and players are Scenario Events' rules: https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json",
+      "$ref": "#/definitions/rule"
+    },
+    "lose": {
+      "description": "Format 2: who loses once a condition holds, as for win; every other player in the game wins. A lose that holds wins over a win on the same day.",
+      "$ref": "#/definitions/rule"
+    },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
       "type": "object",
@@ -343,5 +351,18 @@
     "map_name",
     "players"
   ],
+  "if": { "properties": { "format": { "const": 1 } } },
+  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] } ] } },
+  "definitions": {
+    "rule": {
+      "type": "object",
+      "properties": {
+        "when": { "description": "A condition: an object with one key, its type.", "type": "object", "minProperties": 1, "maxProperties": 1 },
+        "players": { "description": "A colour, a role (you, enemies, allies, everyone), { \"team\": n } or a list of these.", "type": ["string", "object", "array"] }
+      },
+      "required": ["when"],
+      "additionalProperties": false
+    }
+  },
   "additionalProperties": false
 }

@@ -1,4 +1,5 @@
--- Mission JSON files, format 1: one trail csv line as a structured JSON object, and back.
+-- Mission JSON files: one trail csv line as a structured JSON object, and back. Format 2 adds the
+-- mission's win and lose rules (Scenario Events' rules format), kept beside the csv cells.
 --
 --   {
 --     "format": 1,
@@ -18,11 +19,16 @@
 --     "unit_limit": { "formula": { "base": 2500, "offset": 40 } }
 --                or { "by_alive": [ { "lords": 1, "limit": 2000 }, { "lords": 8, "limit": 250 } ] },
 --     "extra": { "column": "value" }    anything else, so that nothing is lost
+--     "win": { "when": { ... } }, "lose": { ... }   format 2 only
 --   }
 --
 local missionjson = {}
 
 missionjson.FORMAT = 1
+missionjson.LATEST = 2
+local RULE_FIELDS = { win = true, lose = true }
+-- csv cells -> the mission's rules ({ win, lose }) of a format 2 file
+local rulesOf = setmetatable({}, { __mode = "k" })
 
 local ADVANTAGE = { "human_large", "human_small", "neutral", "ai_small", "ai_large" }
 local START_MODE = { "normal", "crusader", "deathmatch" }
@@ -150,8 +156,9 @@ function missionjson.toRow(data, reverseMapping, file)
   if type(data) ~= "table" then
     error(file .. " is not a JSON object")
   end
-  if data.format ~= nil and data.format ~= missionjson.FORMAT then
-    error(string.format("%s has format %s; this version reads format %d", file, tostring(data.format), missionjson.FORMAT))
+  if data.format ~= nil and data.format ~= missionjson.FORMAT and data.format ~= missionjson.LATEST then
+    error(string.format("%s has format %s; this version reads formats %d and %d", file, tostring(data.format),
+      missionjson.FORMAT, missionjson.LATEST))
   end
   local mapType = type(data.map_name)
   -- The flat exporter encoded all plain integer cells as numbers, including map names.
@@ -173,12 +180,22 @@ function missionjson.toRow(data, reverseMapping, file)
   if mapType ~= "string" or type(data.players) ~= "table" or #data.players == 0 then
     error(file .. ": expected flat mission columns or a structured mission with players")
   end
-  for key in pairs(data) do
-    if not STRUCTURED_FIELDS[key] then
+  local rules = nil
+  for key, value in pairs(data) do
+    if data.format == missionjson.LATEST and RULE_FIELDS[key] then
+      if type(value) ~= "table" then
+        error(string.format("%s: %s must be an object", file, key))
+      end
+      rules = rules or {}
+      rules[key] = value
+    elseif data.format == missionjson.LATEST and not STRUCTURED_FIELDS[key] then
+      log(WARNING, string.format("%s: unrecognized mission field %s; ignored", file, tostring(key)))
+    elseif not STRUCTURED_FIELDS[key] then
       error(file .. ": unrecognized mission field " .. tostring(key))
     end
   end
   local cells = {}
+  rulesOf[cells] = rules
   cells.map_name = cellOf(data.map_name, file .. ": map_name")
   cells.mission_name = cellOf(data.mission_name, file .. ": mission_name")
   for _, column in ipairs({ "mission_type", "difficulty_scaling", "scenario_briefing", "scenario_player_name", "scenario_campfire",
@@ -242,6 +259,11 @@ function missionjson.toRow(data, reverseMapping, file)
     end
   end
   return cells
+end
+
+---The win and lose rules of the mission file that gave `cells` (toRow), or nil.
+function missionjson.rules(cells)
+  return cells and rulesOf[cells]
 end
 
 return missionjson

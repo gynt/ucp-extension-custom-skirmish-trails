@@ -13,8 +13,7 @@
 -- The function is found by AOB, the same in both 1.41 executables, with the operands decoded.
 -- The game counts the lords of the skirmish lobby's slots, which don't describe a scenario. So
 -- the scenario the trail started, when its mission has a policy, goes straight to the store, and
--- its living lords are the players with a lord (as the game's single-player defeat check reads
--- it) that isn't marked killed (as the game's count reads it).
+-- its living lords are Scenario Events' count of players with a lord that isn't marked killed.
 
 local patches = require("customskirmishtrails.patches")
 local memory = require("customskirmishtrails.memory")
@@ -31,15 +30,13 @@ local STORE_OFFSET = 0x0D
 local STORE_PATCH_SIZE = 6   -- mov [ecx + limit], eax
 local ENTRY_PATCH_SIZE = 9   -- the compare (7 bytes) and the short jne (2 bytes)
 local COUNT_OFFSET = 0x14    -- where the jne goes: the counting part
--- The single-player defeat check: "imul ecx, ecx, player size / cmp dword [ecx + campground], 0 /
--- jle lost / cmp dword [ecx + lord], 0 / jg playing" (the lord of player 0, the players follow).
-local SCENARIO_LORD_AOB = "69 C9 I(? ? ? ?) 83 B9 I(? ? ? ?) 00 7E 09 83 B9 I(? ? ? ?) 00 7F 0C"
 local GAME_MODE_SCENARIO = 2
 local SYNC_MODE_SKIRMISH = 99
 local MAX_LORDS = 8
 local MAX_LIMIT = 100000 -- above every limit the game computes
 
 local bindings = nil
+local livingLordsOf = nil -- Scenario Events' livingLords, once bound
 local registry = nil
 local session = nil
 local isPlayedMission = function() return true end
@@ -120,7 +117,7 @@ function unitlimits.available(entry, isScenario)
 end
 
 local function resolve()
-  local okEntry, entry, syncMode, limitField, singlePlayerValue, players, killed =
+  local okEntry, entry, syncMode, limitField, singlePlayerValue =
     pcall(patches.extract, ENTRY_AOB)
   local okStore, store, base, storeField = pcall(patches.extract, STORE_AOB)
   if not okEntry or not okStore or entry == nil or store == nil then
@@ -137,7 +134,6 @@ local function resolve()
     syncMode = syncMode,
     field = limitField,
     singlePlayerValue = singlePlayerValue,
-    firstLordKilled = players + killed,
     base = base,
     offset = core.readByte(store + STORE_OFFSET - 1),
     storeSite = store + STORE_OFFSET,
@@ -163,52 +159,10 @@ local function livingLords(value)
   return nil
 end
 
----The players' lords and keeps from the single-player defeat check, into `b`; false and the
----reason when it is not found.
-local function resolvePlayers(b)
-  local okSite, lordSite, playerSize, campgrounds, lordIds = pcall(patches.extract, SCENARIO_LORD_AOB)
-  if not okSite or lordSite == nil then
-    return false, "the single-player defeat check was not found"
-  end
-  b.playerSize, b.firstLordId, b.firstCampground = playerSize, lordIds + playerSize, campgrounds + playerSize
-  return true
-end
-
----Player `player` (1-8) has a lord that isn't marked killed.
-local function lordAlive(b, player)
-  local offset = (player - 1) * b.playerSize
-  return core.readInteger(b.firstLordId + offset) > 0 and core.readInteger(b.firstLordKilled + offset) == 0
-end
-
 ---The living lords of a scenario: players 1-8 with a lord that isn't marked killed.
-local function scenarioLords(b)
-  local count = 0
-  for player = 1, MAX_LORDS do
-    if lordAlive(b, player) then
-      count = count + 1
-    end
-  end
-  return count > 0 and count or nil
-end
-
----Players 1-8 now: `lords` holds those whose lord is alive (a lord that isn't marked killed, as the
----troop limit counts it), `players` those who also still have their keep (as the single-player
----defeat check reads it). nil when the game code was not found.
-function unitlimits.playerFacts()
-  local b = bindings
-  if b == nil or b.playerSize == nil then
-    return nil
-  end
-  local facts = { lords = {}, players = {} }
-  for player = 1, MAX_LORDS do
-    if lordAlive(b, player) then
-      facts.lords[player] = true
-      if core.readInteger(b.firstCampground + (player - 1) * b.playerSize) > 0 then
-        facts.players[player] = true
-      end
-    end
-  end
-  return facts
+local function scenarioLords()
+  local count = livingLordsOf()
+  return count ~= nil and count > 0 and count or nil
 end
 
 ---The trail mission being played: in single-player mode only the trail's scenario reaches the
@@ -238,7 +192,7 @@ local function installStore(b)
       local policy = unitlimits.policy(playedEntry(syncMode))
       local lords = nil
       if policy ~= nil and singlePlayer then
-        lords = scenarioLords(b)
+        lords = scenarioLords()
       elseif policy ~= nil then
         lords = livingLords(registers.EAX)
       end
@@ -256,9 +210,6 @@ end
 ---mission has a policy (session.cap) and the chosen map is the session's (session.sameMap).
 ---Otherwise the game's own compare is repeated, so its single-player store runs with the flags it had.
 local function installEntry(b, s)
-  if b.playerSize == nil then
-    error(b.playersProblem)
-  end
   patches.guarded({ { address = b.entry, size = ENTRY_PATCH_SIZE } }, function()
     core.insertCode(b.entry, ENTRY_PATCH_SIZE, { core.AssemblyLambda([[
       cmp dword [syncMode], 0
@@ -292,11 +243,11 @@ function unitlimits.enable()
   bindings = resolve()
 end
 
-function unitlimits.bindPlayerFacts()
-  unitlimits.enable()
-  if bindings == nil then return false end
-  if bindings.playerSize ~= nil then return true end
-  return resolvePlayers(bindings)
+---Binds Scenario Events' count of living lords; false when it can't read the players.
+local function bindLivingLords()
+  local events = modules["scenario-events"]
+  livingLordsOf = events.livingLords
+  return livingLordsOf() ~= nil
 end
 
 ---Reads the unit_limit of every mission and installs the troop limit when a mission has a policy
@@ -328,7 +279,7 @@ function unitlimits.apply(trails, scenarioSession, playedMission)
   end)
   if not installed.skirmish or scenarioSession == nil then return end
   patches.apply("Custom troop limits in scenario missions", function()
-    if not unitlimits.bindPlayerFacts() then return false end
+    if not bindLivingLords() then return false end
     installEntry(bindings, scenarioSession)
     session = scenarioSession
     installed.scenario = true

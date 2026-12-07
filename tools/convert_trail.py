@@ -150,6 +150,8 @@ def csv_row(mission, aliases):
                 text = cell(value)
                 row[column] = aliases.get(text, text) if re.fullmatch(r"player[1-8]", column) else text
         return row
+    if mission.get("format") == 2:
+        raise ValueError("a format-2 mission has win and lose rules that a csv line can't hold")
     if mission.get("format") != 1 or not mission.get("map_name"):
         raise ValueError("expected flat mission columns or a format-1 mission with a map_name")
     row = {key: cell(mission[key]) for key in DIRECT if key in mission}

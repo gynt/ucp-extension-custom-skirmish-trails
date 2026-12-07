@@ -1332,6 +1332,21 @@ function scenario.isPlayedMission(entry)
   return bindings ~= nil and scenario.mapFileName(entry.map_name) == core.readString(bindings.chosenMap)
 end
 
+---The trail mission being played: the session's mission, or in a skirmish (`kind` "skirmish") the
+---game's trail mission. nil for any other game.
+function scenario.playedEntry(kind)
+  if bindings ~= nil then
+    local trailName, mission = playedMission()
+    if trailName ~= nil then
+      local missions = trailOf(trailName)
+      return missions and missions[mission] or nil
+    end
+  end
+  if kind ~= "skirmish" then return nil end
+  local entry, isTrail = memory.currentEntry()
+  return isTrail and scenario.isPlayedMission(entry) and entry or nil
+end
+
 ---The session for the troop limit, or nil when scenario missions are switched off: the addresses
 ---of the routine "the chosen map is the session's" (sameMap), the game mode and the flag "the
 ---session's mission has a troop limit", and entry() for the session's mission.

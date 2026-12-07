@@ -20,6 +20,7 @@ local unitlimits = require("customskirmishtrails.unitlimits")
 local markers = require("customskirmishtrails.markers")
 local route = require("customskirmishtrails.route")
 local screen = require("customskirmishtrails.screen")
+local missionjson = require("customskirmishtrails.missionjson")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -38,6 +39,8 @@ local MAP_OVERRIDES = {}
 local LOCKED_TEXTS = {}
 -- per trail: the game's mission table its missions are committed to
 local MISSION_TABLES = {}
+-- mission entry -> its win and lose rules (mission file format 2)
+local MISSION_RULES = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry
 
@@ -326,6 +329,9 @@ local function readTrailSource(config, trail)
     if legacy then return settings end
     return
   end
+  for index, entry in ipairs(entries) do
+    MISSION_RULES[entry] = missionjson.rules(jsonRows and jsonRows[index])
+  end
   return settings, entries, sourcePath
 end
 
@@ -399,6 +405,13 @@ return {
       end
     end
     if next(trailSettings) == nil and next(trailEntries) == nil then return end
+    if next(MISSION_RULES) ~= nil then
+      -- the win and lose rules of the trail mission a game plays, asked as it starts
+      modules["scenario-events"]:registerMissionRules(function(kind)
+        local entry = scenario.playedEntry(kind)
+        return entry ~= nil and MISSION_RULES[entry] or nil
+      end)
+    end
 
     local extremePositions = trailSettings.extremeTrail and trailSettings.extremeTrail.positions
     local expandsExtreme = extremePositions ~= nil and #extremePositions > patches.VANILLA_COUNT.extremeTrail

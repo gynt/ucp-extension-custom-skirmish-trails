@@ -1,6 +1,5 @@
 local memory = require("customskirmishtrails.memory")
 local patches = require("customskirmishtrails.patches")
-local unitlimits = require("customskirmishtrails.unitlimits")
 local storage = require("customskirmishtrails.storage")
 
 local progress = {}
@@ -44,6 +43,14 @@ local chickenHooked = false
 local chickenSite = nil
 local recomputeDates = nil -- thiscall (trails, trail number), once found
 
+---True while Recorder plays a replay or seeks in it: the trail's files and rewards are left alone.
+local function replaying()
+  local recorder = modules.recorder
+  if recorder == nil or type(recorder.getInputState) ~= "function" then return false end
+  local ok, activity = pcall(recorder.getInputState, recorder)
+  return ok and type(activity) == "table" and activity.mode == "play"
+end
+
 ---The furthest row and the months taken of each row kept in the progress file `name`: the
 ---furthest row on the first line, the rows' months taken on the second. Without that line a row
 ---before the furthest took 0 months.
@@ -63,6 +70,7 @@ local function readProgress(name, count)
 end
 
 local function saveProgress(state, furthest)
+  if replaying() then return end
   local months = {}
   for row = 0, state.count - 1 do
     months[row + 1] = tostring(core.readInteger(state.months + row * 4))
@@ -85,7 +93,8 @@ end
 
 ---Keeps the win of the route's node at `row` with the players alive now and gives its reward.
 local function recordWin(state, row)
-  local chickens = state.route:recordResult(row, unitlimits.playerFacts())
+  if replaying() then return end
+  local chickens = state.route:recordResult(row, modules["scenario-events"]:playerFacts())
   if chickens > 0 then
     giveChickens(state.trail, chickens)
   end
@@ -309,7 +318,6 @@ function progress.installRoute(trail, r)
   end
   local state = winStore(trail, "side missions")
   if state == nil or not hookWins(state, "trail results") then return false end
-  patches.apply("Player facts for trail route results", unitlimits.bindPlayerFacts)
   core.detourCode(function(registers)
     if r.graph then
       registers[selectSite.register] = r:suggest()
