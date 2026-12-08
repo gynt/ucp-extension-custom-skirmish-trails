@@ -866,10 +866,15 @@ function patches.bindTrailEnd(trailName)
 end
 
 ---The address of the months-taken array of `trailName` (one 4-byte entry per mission: the months
----its win took, -1200 when a chicken skipped it, -1 before it is played), or nil.
+---its win took, -1200 when a chicken skipped it, -1 before it is played), or nil. Read once, before
+---guardMonthsTaken changes the site.
+local monthsTakenAt = {}
 function patches.monthsTaken(trailName)
-  local site = siteAddress(MONTHS_TAKEN_SITES[trailName], trailName .. " months taken")
-  return site and core.readInteger(site + 9) or nil
+  if monthsTakenAt[trailName] == nil then
+    local site = siteAddress(MONTHS_TAKEN_SITES[trailName], trailName .. " months taken")
+    monthsTakenAt[trailName] = site and core.readInteger(site + 9) or false
+  end
+  return monthsTakenAt[trailName] or nil
 end
 
 ---For a count below 0, which a scenario map dated before its mission's trail date gives, or of
@@ -879,7 +884,7 @@ function patches.guardMonthsTaken()
   local sites = {}
   for trailName, site in pairs(MONTHS_TAKEN_SITES) do
     local address = siteAddress(site, trailName .. " months taken")
-    if address == nil then return false end
+    if address == nil or patches.monthsTaken(trailName) == nil then return false end
     table.insert(sites, { address = address, size = 6 })
   end
   patches.guarded(sites, function()
@@ -938,8 +943,9 @@ function patches.setStartDates(dates)
     date(months.firstEditionTrail), date(months.warchestTrail), date(months.extremeTrail)))
 end
 
----Binds the dates a scenario mission of each trail in `trails` (trailName -> its start date) starts on.
-function patches.bindScenarioDates(trails)
+---Binds the dates a scenario mission of each trail in `trails` (trailName -> its start date) starts on;
+---`routes` (trailName -> route.lua route) gives the dates of side missions.
+function patches.bindScenarioDates(trails, routes)
   local sites = {}
   for name, site in pairs(MAP_DATE_SITES) do
     sites[name] = siteAddress(site, "the dates of scenario missions")
@@ -947,15 +953,17 @@ function patches.bindScenarioDates(trails)
   end
   local game = siteAddress(GAME_DATE_SITE, "the dates of scenario missions")
   if game == nil then return false end
-  local missions, starts = {}, {}
+  local missions, starts, taken = {}, {}, {}
   for trailName in pairs(trails) do
     local site = siteAddress(MISSION_DATE_SITES[trailName], "the dates of scenario missions")
     if site == nil then return false end
     missions[trailName] = core.readInteger(site + 3)
     starts[trailName] = core.readInteger(site + 9)
+    taken[trailName] = patches.monthsTaken(trailName)
   end
   scenarioDates = {
-    missions = missions, starts = starts, state = core.readInteger(sites.start + 2) - MAP_STATE.start,
+    missions = missions, starts = starts, taken = taken, routes = routes,
+    state = core.readInteger(sites.start + 2) - MAP_STATE.start,
     year = core.readInteger(sites.year + 2), month = core.readInteger(sites.month + 2),
     startYear = core.readInteger(game + 12), startMonth = core.readInteger(game + 18),
   }
@@ -970,6 +978,25 @@ function patches.moveScenarioDate(trailName, mission)
   local dates = d and d.missions[trailName]
   if dates == nil then return end
   local date = core.readInteger(dates + (mission - 1) * 4)
+  -- a side mission's row has no trail date: it starts on the latest end date of the missions its
+  -- unlock reads, else of its requires: their trail date plus the months their win took
+  local r = d.routes[trailName]
+  local node = date <= 0 and r and r.rows[mission - 1]
+  if node and node.side then
+    local taken = d.taken[trailName]
+    local followed = node.unlock and #node.unlock.needs > 0 and node.unlock.needs or node.requires
+    for _, id in ipairs(followed) do
+      local row = r.nodes[id].row
+      local months = taken and core.readInteger(taken + row * 4) or -1
+      months = (months >= 0 and months < patches.DATE_MONTHS) and months or 0
+      date = math.max(date, core.readInteger(dates + row * 4) + months)
+    end
+  end
+  -- a side mission that follows none starts on the latest date of the rows before it
+  for row = 1, date <= 0 and mission - 1 or 0 do
+    date = math.max(date, core.readInteger(dates + (row - 1) * 4))
+  end
+  if date <= 0 then return end
   core.writeInteger(d.starts[trailName], date)
   local delta = date - (core.readInteger(d.year) * 12 + core.readInteger(d.month))
   if delta == 0 then return end

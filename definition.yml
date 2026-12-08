@@ -2,12 +2,12 @@ name: custom-skirmish-trails
 display-name: Custom Skirmish Trails
 author: gynt, Monsterfish, Heroesflorian, Krarilotus
 type: module
-version: 1.6.0
+version: 1.6.2
 dependencies:
   textResourceModifier: ">= 0.3.0" 
   gmResourceModifier: "^0.3.2"
   files: ">= 1.2.0"
-  scenario-events: "^0.1.0"
+  scenario-events: "^0.3.0"
   framework: ">=3.0.8"
   frontend: ">=1.0.2"
 tags:

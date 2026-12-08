@@ -10,7 +10,7 @@
       "type": "string"
     },
     "format": {
-      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules.",
+      "description": "Required mission file format number: 1, or 2 for a mission with win and lose rules, map_events, events or pillage.",
       "enum": [1, 2]
     },
     "map_name": {
@@ -338,6 +338,26 @@
       "description": "Format 2: who loses once a condition holds, as for win; every other player in the game wins. A lose that holds wins over a win on the same day.",
       "$ref": "#/definitions/rule"
     },
+    "map_events": {
+      "description": "Format 2: true runs the map's own events (made in the map editor) in a skirmish or skirmish_scenario mission; their Win and Lose end a skirmish_scenario. Left out or false: they don't run. A scenario mission always runs them. { \"fair\": { \"players\": players } } runs them too, and the players named get the popularity of your Traveling Fair once you have it.",
+      "type": ["boolean", "object"]
+    },
+    "events": {
+      "description": "Format 2: events that run actions when their own condition holds, for each player of for_each (as them) or once for the game, with every, times and lasts. The event format is Scenario Events' rules: https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json",
+      "type": "array",
+      "items": { "type": "object", "required": ["id", "when", "do"] }
+    },
+    "pillage": {
+      "description": "Format 2: a player who destroys a listed structure of an enemy receives percent % of its build cost, part by part; goods only into a store with room. structures: building names as in buildable, and walls for wall tiles. Scenario Events' rules: https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json",
+      "type": "object",
+      "properties": {
+        "percent": { "description": "The share of the build cost, 50 when left out.", "type": "integer", "minimum": 0, "maximum": 100 },
+        "structures": { "description": "Building names as in buildable, and walls.", "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "players": { "description": "Who can receive pillage, you when left out: a colour, a role (you, enemies, allies, everyone), { \"team\": n } or a list of these.", "type": ["string", "object", "array"] }
+      },
+      "required": ["structures"],
+      "additionalProperties": false
+    },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
       "type": "object",
@@ -352,7 +372,7 @@
     "players"
   ],
   "if": { "properties": { "format": { "const": 1 } } },
-  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] } ] } },
+  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] }, { "required": ["events"] }, { "required": ["pillage"] } ] } },
   "definitions": {
     "rule": {
       "type": "object",

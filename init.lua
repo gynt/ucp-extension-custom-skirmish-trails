@@ -39,7 +39,7 @@ local MAP_OVERRIDES = {}
 local LOCKED_TEXTS = {}
 -- per trail: the game's mission table its missions are committed to
 local MISSION_TABLES = {}
--- mission entry -> its win and lose rules (mission file format 2)
+-- mission entry -> its rules: win, lose, map_events, events, pillage (mission file format 2)
 local MISSION_RULES = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry
@@ -406,7 +406,7 @@ return {
     end
     if next(trailSettings) == nil and next(trailEntries) == nil then return end
     if next(MISSION_RULES) ~= nil then
-      -- the win and lose rules of the trail mission a game plays, asked as it starts
+      -- the rules of the trail mission a game plays, asked as it starts
       modules["scenario-events"]:registerMissionRules(function(kind)
         local entry = scenario.playedEntry(kind)
         return entry ~= nil and MISSION_RULES[entry] or nil
@@ -613,7 +613,7 @@ return {
       local _, startInstalled = scenario.enable(function(trailName) return REGISTRY[trailName] end,
         requested.scenarios, maps, requested.limits, briefingGold, requested.campfires)
       if requested.scenarios and next(startDates) ~= nil then
-        patches.apply("Trail dates in scenario missions", patches.bindScenarioDates, startDates)
+        patches.apply("Trail dates in scenario missions", patches.bindScenarioDates, startDates, routes)
       end
 
       local language = data.version.getGameLanguage() or ""
