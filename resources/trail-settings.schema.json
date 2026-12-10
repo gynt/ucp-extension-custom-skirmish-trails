@@ -42,6 +42,12 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 100
+    },
+    "endScreenFiles": {
+      "description": "One file per lord of the end of the trail, in the game's order; an empty text or null keeps the game's file.",
+      "type": "array",
+      "maxItems": 8,
+      "items": { "type": ["string", "null"] }
     }
   },
   "properties": {
@@ -279,6 +285,43 @@
           "end": {
             "description": "true for a main node whose win ends the trail; several nodes can be ends, and nothing may require one. Without any true the end is the one main node no other node requires (a route by number: its last mission) that isn't false; when there is none, the trail has no end yet.",
             "type": "boolean"
+          },
+          "end_screen": {
+            "description": "An end's own end of the trail. Lists go by the game's lords in this order: Rat, Snake, Pig, Wolf, Saladin, Sultan, Richard, Caliph; an empty text or null keeps that entry's game file. Paths are relative to this file. Omitted fields keep the game's.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "text": {
+                "description": "The screen's five lines, in the trail's default language; a language file gives end_screen_line_01 to _05 for this mission. Lines not given, or null, keep the game's.",
+                "type": "array",
+                "maxItems": 5,
+                "items": { "type": ["string", "null"] }
+              },
+              "background": {
+                "description": "The screen's background instead of sktrail_win.tgx: a .tgx, or a .png/.jpg/.bmp of the same size.",
+                "type": "string"
+              },
+              "frames": {
+                "description": "Each lord's picture instead of endframe1.tgx to endframe8.tgx: .tgx, .png, .jpg or .bmp of the game's size.",
+                "$ref": "#/definitions/endScreenFiles"
+              },
+              "jester": {
+                "description": "The picture instead of jesterlast.tgx: .tgx, .png, .jpg or .bmp of the game's size.",
+                "type": "string"
+              },
+              "jester_video": {
+                "description": "The Bink video (.bik) instead of action_jester.bik; the same video plays in every frame during the jester's pass and the loop.",
+                "type": "string"
+              },
+              "videos": {
+                "description": "Each lord's Bink video (.bik) instead of the game's.",
+                "$ref": "#/definitions/endScreenFiles"
+              },
+              "speech": {
+                "description": "Each lord's speech (.wav) instead of the game's.",
+                "$ref": "#/definitions/endScreenFiles"
+              }
+            }
           },
           "requires": {
             "description": "Node ids that must all be passed first. A node is passed once it is won, a main node also when a chicken skipped it. In a route by number a main mission without requires and requires_any follows the main mission before it that isn't an end.",

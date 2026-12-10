@@ -37,6 +37,8 @@ local FUNCTION_AOBS = {
   eventyears = "83 EC 10 A1 ? ? ? ? 33 C4 89 44 24 0C 81 3D ? ? ? ? E8 03 00 00 56 57 8B F1 7D 0A",
   -- RenderCurrentMenuView, which calls the prepare function of a menu view that opens
   menuview = "56 8B 35 ? ? ? ? 57 33 FF 3B F7 74 ? 8B FF 8B 46 04 39 05",
+  -- the end of the trail's prepare (menu 0x3E) as it reads its first two lines
+  endtexts = "6A 00 68 FD 00 00 00 B9 ? ? ? ? C7 05 ? ? ? ? 00 00 00 00 E8 ? ? ? ? 50 E8 ? ? ? ? 83 C4 04 6A 01 68 FD 00 00 00",
   -- the user config writer's rows of the first trail: "push esi / push count / push 4 / push
   -- address / call fwrite"; the other two trails' rows follow (the reader pushes ebp as the count)
   configrows = "56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 83 C4 40 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 01 6A 04 68 ? ? ? ? E8 ? ? ? ? 56 6A 32 6A 04 68",
@@ -408,23 +410,33 @@ local NAME_READ_SITES = {
   { fn = "render", offset = 0xDDF, bytes = "68 F5 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 10 },
 }
 
----Makes the trail briefing and the trail screen read the missions' names from `names`: `slots`
----addresses by text slot of names in the game's encoding, 0 for the game's own text.
-function patches.redirectMissionNames(names, slots)
+-- The end of the trail (menu 0x3E) copies its five lines, text 0xFD slots 0 to 4, as it opens:
+-- "push slot / push 0xFD / mov ecx, textManager / [mov [lines], 0] / call getText".
+local END_TEXT_SITES = {
+  { fn = "endtexts", offset = 0x00, bytes = "6A 00 68 FD 00 00 00 B9 ? ? ? ? C7 05 ? ? ? ? 00 00 00 00 E8 ? ? ? ?", call = 0x16 },
+  { fn = "endtexts", offset = 0x24, bytes = "6A 01 68 FD 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 0x0C },
+  { fn = "endtexts", offset = 0x3E, bytes = "6A 02 68 FD 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 0x0C },
+  { fn = "endtexts", offset = 0x58, bytes = "6A 03 68 FD 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 0x0C },
+  { fn = "endtexts", offset = 0x72, bytes = "6A 04 68 FD 00 00 00 B9 ? ? ? ? E8 ? ? ? ?", call = 0x0C },
+}
+
+---Makes the getText calls of `sites` read their text from `names`: `slots` addresses by text slot
+---of texts in the game's encoding, 0 for the game's own text.
+local function redirectTexts(sites, purpose, names, slots)
   local calls, getText = {}, nil
-  for index, site in ipairs(NAME_READ_SITES) do
-    local address = siteAddress(site, "the trail's mission names")
+  for index, site in ipairs(sites) do
+    local address = siteAddress(site, purpose)
     if address == nil then return false end
     local call = address + site.call
     local target = call + 5 + core.readInteger(call + 1)
     if getText ~= nil and target ~= getText then
-      log(WARNING, string.format("unexpected game code for the trail's mission names at 0x%X", call))
+      log(WARNING, string.format("unexpected game code for %s at 0x%X", purpose, call))
       return false
     end
     getText = target
     calls[index] = { address = call, size = 5 }
   end
-  -- the trail's name of the slot when it has one, otherwise the game's text
+  -- the text of the slot when there is one, otherwise the game's text
   local code = {
     0x8B, 0x44, 0x24, 0x08,       -- mov eax, [esp + 8] (the slot)
     0x3D, core.itob(slots),       -- cmp eax, slots
@@ -444,6 +456,20 @@ function patches.redirectMissionNames(names, slots)
       core.writeCodeInteger(call.address + 1, core.getRelativeAddress(call.address, stub, -5))
     end
   end)
+end
+
+---Makes the trail briefing and the trail screen read the missions' names from `names`: `slots`
+---addresses by text slot of names in the game's encoding, 0 for the game's own text.
+function patches.redirectMissionNames(names, slots)
+  return redirectTexts(NAME_READ_SITES, "the trail's mission names", names, slots)
+end
+
+patches.END_TEXT_LINES = #END_TEXT_SITES
+
+---Makes the end of the trail read its lines from `lines`: per line the address of a text in the
+---game's encoding, 0 for the game's own text.
+function patches.redirectEndTexts(lines)
+  return redirectTexts(END_TEXT_SITES, "the end of the trail's texts", lines, patches.END_TEXT_LINES)
 end
 
 patches.NATIVE_CHICKENS = 3
@@ -1246,6 +1272,30 @@ function patches.hookPlayerNaming(onNamed, customNames)
     ret
   ]], { NAMING_LOOP = loop, ON_NAMED = stub }) })
   state.namesHookInstalled = true
+end
+
+-- RenderCurrentMenuView calls the prepare function of the menu view that opens:
+-- "mov eax, [esi + 0xC] / call eax", the view in ESI. A view keeps its menu id at +4.
+local VIEW_PREPARE_SITE = { fn = "menuview", offset = 0x36, bytes = "8B 46 0C FF D0" }
+patches.VIEW_ID_OFFSET = 0x4
+local viewListeners = nil
+
+---Calls `listener(view)` as each menu view opens, before the game prepares it (`view`: the view's
+---address); false when the game code is not found.
+function patches.onViewOpen(listener, purpose)
+  if viewListeners == nil then
+    local site = siteAddress(VIEW_PREPARE_SITE, purpose)
+    if site == nil then return false end
+    viewListeners = {}
+    core.detourCode(function(registers)
+      for _, each in ipairs(viewListeners) do
+        each(registers.ESI)
+      end
+      return registers
+    end, site, 5)
+  end
+  table.insert(viewListeners, listener)
+  return true
 end
 
 patches.TRAIL_INDEX = TRAIL_INDEX

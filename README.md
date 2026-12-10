@@ -24,6 +24,8 @@ This tool is recommended to manipulate the csv files https://edit-csv.net/
 16. Player colours per mission: an AI player's skirmish colour (`player2_color` .. `player8_color`)
 17. A trail route: missions as named nodes that require each other, so a trail can branch into parallel paths, join again and have side missions; unlock conditions on a win's result and chicken rewards (`trail_route`)
 18. Win and lose rules per mission: who wins or loses once a condition on the game holds, also on economic and build-only maps, and the map's own events in skirmish missions, events that run actions on their own conditions, per player or for the game, and pillage of enemy structures (mission file format 2, `win`, `lose`, `map_events`, `events` and `pillage`, with the Scenario Events module)
+19. Trail memory: a mission remembers an outcome of its last win, and a later mission changes its rules while it is kept, for example a lord's team (format 2, `remember`, `remembered`, `teams`)
+20. An end's own end of the trail: the screen after winning that end shows the trail's background, lord pictures, videos, speech and lines (`end_screen`)
 
 See `docs/trail-files.md` for the details.
 

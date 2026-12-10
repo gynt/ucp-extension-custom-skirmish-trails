@@ -215,28 +215,11 @@ end
 ---is used as it is, any other picture (.png, .jpg, .bmp, .gif) is turned into a .tgx in the user
 ---data folder first.
 function backgroundTgx(trailName, path, small)
-  local original = "gfx/" .. BACKGROUND_FILES[trailName]
-  local result, width, height = path, nil, nil
-  if not path:lower():match("%.tgx$") then
-    local ok, made, madeWidth, madeHeight = pcall(tgx.convert, path,
-      string.format(small and "background-%s-small.tgx" or "background-%s.tgx", trailName))
-    if not ok or made == nil then
-      log(WARNING, string.format("the trail background stays: %s", tostring(made)))
-      return nil
-    end
-    result, width, height = made, madeWidth, madeHeight
-  else
-    width, height = tgx.size(path)
-    if width == nil then
-      log(WARNING, string.format("the trail background stays: %s cannot be read as a .tgx file",
-        tostring(path)))
-      return nil
-    end
-  end
-  local originalWidth, originalHeight = 800, 600
-  if not small then originalWidth, originalHeight = tgx.size(original) end
-  if width ~= nil and originalWidth ~= nil and (width ~= originalWidth or height ~= originalHeight) then
-    log(WARNING, string.format("%s is %d x %d, not %d x %d", path, width, height, originalWidth, originalHeight))
+  local result, problem = tgx.ready(path,
+    string.format(small and "background-%s-small.tgx" or "background-%s.tgx", trailName),
+    not small and "gfx/" .. BACKGROUND_FILES[trailName] or nil, 800, 600)
+  if result == nil then
+    log(WARNING, string.format("the trail background stays: %s", problem))
   end
   return result
 end
