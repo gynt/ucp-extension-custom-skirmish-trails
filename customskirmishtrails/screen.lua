@@ -11,9 +11,7 @@ local visuals = require("customskirmishtrails.visuals")
 
 local screen = {}
 
--- RenderCurrentMenuView calls the prepare function of the menu view that opens:
--- "mov eax, [esi + 0xC] / call eax", the view in ESI. The trail screen's prepare is "open".
-local VIEW_PREPARE_SITE = { fn = "menuview", offset = 0x36, bytes = "8B 46 0C FF D0" }
+-- A menu view keeps its prepare function at +0xC; the trail screen's prepare is "open".
 local VIEW_PREPARE_OFFSET = 0xC
 
 -- A screen smaller than the background shows the trail's picture of 800 x 600, the background
@@ -130,14 +128,43 @@ local function applyGame()
   patches.placeMenuItem(map, map.x, map.y, map.width, map.height)
 end
 
+-- Follows the trail screen's menu items to a new array once menu items are inserted ahead of them,
+-- and finds the editor's Edit button there, keeping the place the editor gave it.
+local function followMenu()
+  local array = native.struct and core.readInteger(native.struct)
+  if array ~= nil and array ~= native.array and patches.moveTrailMenu(native.menu, array) then
+    native.array = array
+  end
+  native.edit = patches.editButton(native.array)
+  if native.edit ~= nil and native.editAt == nil then
+    native.editAt = { x = core.readInteger(native.edit.address + 4), y = core.readInteger(native.edit.address + 8) }
+  end
+end
+
+-- Edit sits at the top right of the trail's picture: the view's, or that of the part of the trail's
+-- own 1024 x 768 background the screen shows.
+local function placeEdit(trailName, small, origin)
+  if native.edit == nil then return end
+  local at = native.editAt
+  if trailName ~= nil and not small and visuals.hasBackground(trailName) then
+    patches.placeMenuItem(native.edit, at.x + math.min(patches.AREA.right, 800 + origin.x) - 800,
+      at.y + math.max(patches.AREA.top, -origin.y))
+  else
+    patches.placeMenuItem(native.edit, at.x, at.y)
+  end
+end
+
 local function onOpen(trailName)
+  followMenu()
   local trail = trailName and trails[trailName]
+  local origin = { x = core.readInteger(native.origin.x), y = core.readInteger(native.origin.y) }
   local small = false
   if trail ~= nil then
-    small = apply(trailName, trail, { x = core.readInteger(native.origin.x), y = core.readInteger(native.origin.y) })
+    small = apply(trailName, trail, origin)
   elseif trailName ~= nil and next(trails) ~= nil then
     applyGame()
   end
+  placeEdit(trailName, small, origin)
   visuals.showTrailScreen(trailName, small)
 end
 
@@ -147,11 +174,17 @@ end
 ---opens. Call while extensions are enabled.
 function screen.install(layouts)
   if next(layouts) == nil and not visuals.hasScreenPictures() then return end
-  local site = patches.siteAddress(VIEW_PREPARE_SITE, "the trail screen")
   local open = patches.functionAddress("open")
-  if site == nil or open == nil or not memory.bindTrailType() then return false end
-  native = { origin = patches.viewOrigin(), menu = patches.trailMenu() }
+  if open == nil or not memory.bindTrailType() then return false end
+  native = { origin = patches.viewOrigin(), menu = patches.trailMenu(), struct = patches.trailMenuStruct() }
   if native.origin == nil or native.menu == nil then return false end
+  native.array = native.menu.map.address - patches.TRAIL_MENU_MAP_OFFSET
+  if not patches.onViewOpen(function(view)
+    local opening = core.readInteger(view + VIEW_PREPARE_OFFSET) == open
+    onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
+  end, "the trail screen") then
+    return false
+  end
 
   local moveFinished, moveChicken
   for trailName, trail in pairs(layouts) do
@@ -189,11 +222,6 @@ function screen.install(layouts)
     end)
   end
 
-  core.detourCode(function(registers)
-    local opening = core.readInteger(registers.ESI + VIEW_PREPARE_OFFSET) == open
-    onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
-    return registers
-  end, site, 5)
   if visuals.hasAnimation() then
     patches.apply("Trail chicken animation", markers.onFrame, visuals.tick)
   end

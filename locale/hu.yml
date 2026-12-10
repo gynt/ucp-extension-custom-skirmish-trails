@@ -10,3 +10,6 @@ option_4_text: Részletes hibákat jelent a hadjáratfájlokban a játék indít
 tags.scenarios: Forgatókönyvek
 tags.maps: Térképek
 trail_category: Egyéni csetepaté-hadjáratok
+author_header: 'Hadjáratszerkesztő'
+author_text: 'Szerkesztés gomb a hadjárat képernyőjén: a küldetések szerkesztése és exportálása bővítményként.'
+author_editor: 'Szerkesztés a hadjárat képernyőjén'

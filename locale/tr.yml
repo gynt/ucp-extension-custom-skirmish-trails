@@ -10,3 +10,6 @@ option_4_text: Oyun başlangıcında sefer dosyalarındaki ayrıntılı hatalar�
 tags.scenarios: Senaryolar
 tags.maps: Haritalar
 trail_category: Özel Çarpışma Seferleri
+author_header: 'Sefer düzenleyici'
+author_text: 'Sefer ekranında Düzenle düğmesini gösterir: seferin görevlerini düzenleyin ve eklenti olarak dışa aktarın.'
+author_editor: 'Sefer ekranında Düzenle'

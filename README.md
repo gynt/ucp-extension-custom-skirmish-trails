@@ -24,6 +24,9 @@ This tool is recommended to manipulate the csv files https://edit-csv.net/
 16. Player colours per mission: an AI player's skirmish colour (`player2_color` .. `player8_color`)
 17. A trail route: missions as named nodes that require each other, so a trail can branch into parallel paths, join again and have side missions; unlock conditions on a win's result and chicken rewards (`trail_route`)
 18. Win and lose rules per mission: who wins or loses once a condition on the game holds, also on economic and build-only maps, and the map's own events in skirmish missions, events that run actions on their own conditions, per player or for the game, and pillage of enemy structures (mission file format 2, `win`, `lose`, `map_events`, `events` and `pillage`, with the Scenario Events module)
+19. Trail memory: a mission remembers an outcome of its last win, and a later mission changes its rules while it is kept, for example a lord's team (format 2, `remember`, `remembered`, `teams`)
+20. An end's own end of the trail: the screen after winning that end shows the trail's background, lord pictures, videos, speech and lines (`end_screen`)
+21. A trail editor on the trail screen: edit a mission's pillage, check the missions, save a draft and export the trail as a plugin (Author > Trail editor)
 
 See `docs/trail-files.md` for the details.
 
@@ -52,3 +55,15 @@ python tools/convert_trail.py my-trail-settings.json my-trail-converted.csv
 Choose `First`, `Warchest` or `Extreme` when converting a CSV. The converter uses the game's mission positions, or positions from an existing settings JSON supplied with `--settings`. Keep the converted settings next to the original when it refers to other files by relative path. CSV stores mission rows in play order. Keep the settings JSON for the route, positions, language files and other trail-wide settings.
 
 Place trail files inside the game folder. The framework resolves UCP aliases and absolute paths inside that folder.
+
+## Trail editor
+
+Turn on Author > Trail editor in the launcher's options to get Edit on the trail screen. It opens the trail the screen shows, when its settings JSON has a route of mission files.
+
+1. Pick a mission in the list on the left. In this version, Pillage is the group you can edit; the others say where to edit them.
+2. Check tests every mission as the game reads it and goes to the first problem.
+3. Save draft keeps the edited mission files in the user data folder, in `drafts/<trail>/`. Edit opens the draft again.
+4. Export writes a plugin folder, `exports/<trail>-edited/`, with the trail settings file and all its mission files. Export needs a clean Check. Copy the folder into `ucp/plugins` and choose its settings file as the trail source.
+5. Closing with unsaved changes, by Close, Esc or a right-click, asks first: Save draft, Close without saving, or Back to the editor.
+
+The editor changes only the fields you edit. Every other value, `null` included, stays as the file has it.

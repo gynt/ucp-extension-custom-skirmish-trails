@@ -21,6 +21,9 @@ local markers = require("customskirmishtrails.markers")
 local route = require("customskirmishtrails.route")
 local screen = require("customskirmishtrails.screen")
 local missionjson = require("customskirmishtrails.missionjson")
+local outcomes = require("customskirmishtrails.outcomes")
+local editor = require("customskirmishtrails.editor")
+local endscreen = require("customskirmishtrails.endscreen")
 
 local REGISTRY = memory.REGISTRY
 local fetchCurrentTrail = memory.fetchCurrentTrail
@@ -39,8 +42,10 @@ local MAP_OVERRIDES = {}
 local LOCKED_TEXTS = {}
 -- per trail: the game's mission table its missions are committed to
 local MISSION_TABLES = {}
--- mission entry -> its rules: win, lose, map_events, events, pillage (mission file format 2)
+-- mission entry -> its rules: win, lose, map_events, events, pillage, teams (mission file format 2)
 local MISSION_RULES = setmetatable({}, { __mode = "k" })
+-- mission entry -> the texts of its events' `say` actions in the game language, by event id
+local EVENT_TEXTS = setmetatable({}, { __mode = "k" })
 
 local currentEntry = memory.currentEntry
 
@@ -90,6 +95,7 @@ end
 local function applyTrail(trailName, result, missions, languageTexts, startInstalled, keys)
   textsModule.apply(languageTexts, result, keys)
   for index, entry in ipairs(result) do
+    EVENT_TEXTS[entry] = languageTexts and languageTexts.events[textsModule.missionKey(index, keys)]
     interface.applyColors(entry, string.format("%s mission %d", trailName, index))
     if scenario.difficultyScaling(entry) == nil then
       log(WARNING, string.format("%s mission %d: unknown difficulty_scaling '%s'; vanilla is used",
@@ -331,9 +337,13 @@ local function readTrailSource(config, trail)
   end
   for index, entry in ipairs(entries) do
     MISSION_RULES[entry] = missionjson.rules(jsonRows and jsonRows[index])
+    outcomes.set(entry, trail.name, missionjson.memory(jsonRows and jsonRows[index]))
   end
   return settings, entries, sourcePath
 end
+
+-- The trail editor's menus, run in ui's LuaJIT state.
+local EDITOR_MENU = "ucp/modules/custom-skirmish-trails/customskirmishtrails/editor/menu.lua"
 
 local function missionOptions(trailEntries, trailSettings)
   local requested = {}
@@ -405,11 +415,25 @@ return {
       end
     end
     if next(trailSettings) == nil and next(trailEntries) == nil then return end
-    if next(MISSION_RULES) ~= nil then
-      -- the rules of the trail mission a game plays, asked as it starts
+    for trailName, settings in pairs(trailSettings) do
+      if trailEntries[trailName] ~= nil then editor.register(trailName, settings) end
+    end
+    if type(config.author) == "table" and config.author.editor == true then
+      hooks.registerHookCallback("afterInit", function()
+        patches.apply("Trail editor", function()
+          -- ui's state returns 0 when the file fails
+          return memory.bindTrailType() and modules.ui:createMenuFromFile(EDITOR_MENU) ~= 0
+        end)
+      end)
+    end
+    if next(MISSION_RULES) ~= nil or outcomes.used() then
+      -- the rules of the trail mission a game plays, asked as it starts, with its trail's memory
       modules["scenario-events"]:registerMissionRules(function(kind)
         local entry = scenario.playedEntry(kind)
-        return entry ~= nil and MISSION_RULES[entry] or nil
+        if entry == nil then return nil end
+        local rules = outcomes.rules(entry, MISSION_RULES[entry])
+        textsModule.localize(rules, EVENT_TEXTS[entry])
+        return rules
       end)
     end
 
@@ -481,6 +505,10 @@ return {
               startDates[trail.name] or patches.VANILLA_START_MONTHS[trail.name], settings.chickenMonths or 1200)
           end)
         end
+        if outcomes.used(trail.name) then
+          outcomes.install(trail.name, stateFile("outcomes", settings))
+          patches.apply(trail.type .. " trail memory", progress.installOutcomes, trail.name)
+        end
         local okRoute, sides = pcall(installRoute, trail, settings, missionCounts[trail.name])
         if not okRoute then
           log(ERROR, trail.type .. " trail progression could not be applied.")
@@ -500,6 +528,9 @@ return {
           patches.apply(trail.type .. " trail end", patches.keepTrailOpen, trail.name)
         elseif sides ~= nil and #sides.ends > 1 then
           patches.apply(trail.type .. " trail endings", progress.installEndings, trail.name)
+        end
+        if sides ~= nil then
+          patches.apply(trail.type .. " trail end screens", endscreen.install, trail.name, sides, settings)
         end
         local pictures = false
         if settings.visuals.iconSheet ~= nil then
@@ -634,6 +665,7 @@ return {
               language, trail.type))
           end
           LOCKED_TEXTS[trail.name] = (languageTexts and languageTexts.lockedText) or trailSettingsForTexts.lockedText
+          endscreen.setLanguage(trail.name, languageTexts, trailSettingsForTexts.missionKeys)
           patches.apply(trail.type .. " trail title and summary", menutext.apply, trail.name,
             (languageTexts and languageTexts.title) or trailSettingsForTexts.title,
             (languageTexts and languageTexts.summary) or trailSettingsForTexts.summary)
@@ -723,6 +755,36 @@ return {
   getTextDescription = function(self, index)
     return description.getText(index)
   end,
+  ---The trail editor's calls from its menus. The framework passes on a function's first value only,
+  ---so a call with more to say returns one table.
+  editorMenu = function(self)
+    return patches.trailMenuStruct()
+  end,
+  editorOpen = function(self)
+    local view, reason, file = editor.open(memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)])
+    return { view = view, reason = reason, file = file }
+  end,
+  editorSetPillage = function(self, index, rule)
+    local row, state = editor.setPillage(index, rule)
+    return { row = row, state = state }
+  end,
+  editorCheck = function(self)
+    return editor.check()
+  end,
+  editorSaveDraft = function(self)
+    local ok, result = editor.saveDraft()
+    return { ok = ok, result = result }
+  end,
+  editorExport = function(self)
+    local ok, result = editor.export()
+    return { ok = ok, result = result }
+  end,
+  editorDirty = function(self)
+    return editor.dirty()
+  end,
+  editorClose = function(self)
+    editor.close()
+  end,
   setTextDescription = function(self, index, value)
     return description.setText(index, value)
   end,
@@ -734,5 +796,6 @@ return {
     "setText",
     "setTradeable",
     "setProducible",
-  }
+  },
+  proxy = { ignored = { "editorOpen", "editorSetPillage", "editorCheck", "editorSaveDraft", "editorExport" } },
 }

@@ -62,5 +62,20 @@ options:
   contents:
     type: boolean
     value: false
+- category:
+  - '{{trail_category}}'
+  name: author
+  display: GroupBox
+  header: '{{author_header}}'
+  text: '{{author_text}}'
+  hasHeader: true
+  children:
+  - name: editor
+    text: '{{author_editor}}'
+    display: Switch
+    url: custom-skirmish-trails.author.editor
+    contents:
+      type: boolean
+      value: false
 meta:
   version: 1.0.0

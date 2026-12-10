@@ -10,3 +10,6 @@ option_4_text: 游戏启动时报告征程文件中的详细错误。
 tags.scenarios: 场景
 tags.maps: 地图
 trail_category: 自定义遭遇战征程
+author_header: '征程编辑器'
+author_text: '在征程界面显示“编辑”：编辑征程的任务并导出为插件。'
+author_editor: '征程界面上的“编辑”'

@@ -11,6 +11,7 @@
 --
 -- A mission is found by its number (1, 2, ...), or by its node id when the trail's route names its
 -- missions by file. A text the language file does not have keeps the default text from the csv.
+-- A mission's "events": { "<event id>": "..." } gives the text of that event's `say` actions.
 
 local settingsModule = require("customskirmishtrails.settings")
 
@@ -25,6 +26,8 @@ texts.COLUMNS = {
   "player1_name", "player2_name", "player3_name", "player4_name",
   "player5_name", "player6_name", "player7_name", "player8_name",
   "scenario_briefing",
+  "end_screen_line_01", "end_screen_line_02", "end_screen_line_03", "end_screen_line_04",
+  "end_screen_line_05",
 }
 local IS_TEXT = {}
 for _, column in ipairs(texts.COLUMNS) do
@@ -81,7 +84,7 @@ function texts.load(path)
       path, tostring(data)))
     return nil
   end
-  local result = { path = path, missions = {} }
+  local result = { path = path, missions = {}, events = {} }
   if type(data.trail_title) == "string" and data.trail_title ~= "" then
     result.title = data.trail_title
   end
@@ -99,6 +102,8 @@ function texts.load(path)
         for column, value in pairs(mission) do
           if IS_TEXT[column] and type(value) == "string" then
             columns[column] = value
+          elseif column == "events" and type(value) == "table" then
+            result.events[tostring(key)] = value
           else
             problems = problems + 1
             log(strict and WARNING or VERBOSE, string.format("%s: mission %s: '%s' is not a text column",
@@ -148,6 +153,20 @@ function texts.apply(languageTexts, entries, keys)
     if not used[key] then
       log(strict and WARNING or VERBOSE, string.format("%s: there is no mission %s in the trail",
         languageTexts.path, key))
+    end
+  end
+end
+
+---Gives the `say` actions of the events of `rules` (in place) the texts of `eventTexts`
+---({ [event id] = text }, nil for none).
+function texts.localize(rules, eventTexts)
+  if eventTexts == nil or type(rules) ~= "table" or type(rules.events) ~= "table" then return end
+  for _, event in ipairs(rules.events) do
+    local text = type(event) == "table" and eventTexts[event.id]
+    if type(text) == "string" and type(event["do"]) == "table" then
+      for _, action in ipairs(event["do"]) do
+        if type(action) == "table" and type(action.say) == "table" then action.say.text = text end
+      end
     end
   end
 end
