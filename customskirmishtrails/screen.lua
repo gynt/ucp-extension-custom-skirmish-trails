@@ -11,9 +11,7 @@ local visuals = require("customskirmishtrails.visuals")
 
 local screen = {}
 
--- RenderCurrentMenuView calls the prepare function of the menu view that opens:
--- "mov eax, [esi + 0xC] / call eax", the view in ESI. The trail screen's prepare is "open".
-local VIEW_PREPARE_SITE = { fn = "menuview", offset = 0x36, bytes = "8B 46 0C FF D0" }
+-- A menu view keeps its prepare function at +0xC; the trail screen's prepare is "open".
 local VIEW_PREPARE_OFFSET = 0xC
 
 -- A screen smaller than the background shows the trail's picture of 800 x 600, the background
@@ -147,11 +145,15 @@ end
 ---opens. Call while extensions are enabled.
 function screen.install(layouts)
   if next(layouts) == nil and not visuals.hasScreenPictures() then return end
-  local site = patches.siteAddress(VIEW_PREPARE_SITE, "the trail screen")
   local open = patches.functionAddress("open")
-  if site == nil or open == nil or not memory.bindTrailType() then return false end
+  if open == nil or not memory.bindTrailType() then return false end
   native = { origin = patches.viewOrigin(), menu = patches.trailMenu() }
-  if native.origin == nil or native.menu == nil then return false end
+  if native.origin == nil or native.menu == nil or not patches.onViewOpen(function(view)
+    local opening = core.readInteger(view + VIEW_PREPARE_OFFSET) == open
+    onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
+  end, "the trail screen") then
+    return false
+  end
 
   local moveFinished, moveChicken
   for trailName, trail in pairs(layouts) do
@@ -189,11 +191,6 @@ function screen.install(layouts)
     end)
   end
 
-  core.detourCode(function(registers)
-    local opening = core.readInteger(registers.ESI + VIEW_PREPARE_OFFSET) == open
-    onOpen(opening and memory.TRAIL_TYPES[core.readInteger(memory.CURRENT_TRAIL_TYPE)] or nil)
-    return registers
-  end, site, 5)
   if visuals.hasAnimation() then
     patches.apply("Trail chicken animation", markers.onFrame, visuals.tick)
   end

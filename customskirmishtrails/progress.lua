@@ -1,4 +1,6 @@
+local endscreen = require("customskirmishtrails.endscreen")
 local memory = require("customskirmishtrails.memory")
+local outcomes = require("customskirmishtrails.outcomes")
 local patches = require("customskirmishtrails.patches")
 local storage = require("customskirmishtrails.storage")
 
@@ -147,9 +149,13 @@ local function hookWins(state, purpose)
     if r ~= nil then
       r:pass(row)
       recordWin(state, row)
+      endscreen.won(state.trail, row)
       if state.endAt ~= nil then
         state.endAt(r:isEnd(row) and row or r.count - 1)
       end
+    end
+    if state.outcomes and not replaying() then
+      outcomes.record(state.trail, row)
     end
     local furthest = core.readInteger(state.furthest)
     if state.path ~= nil and row < furthest then
@@ -257,6 +263,14 @@ function progress.install(trail, path, count, start, chicken)
       saveProgress(state, value)
     end
   end)
+end
+
+---Records the outcomes of `trail`'s won mission at each of its wins (outcomes.record). False when
+---the game code for it is not found.
+function progress.installOutcomes(trail)
+  local state = winStore(trail, "trail memory")
+  if state == nil or not hookWins(state, "trail memory") then return false end
+  state.outcomes = true
 end
 
 ---For a route of side missions or parallel paths the furthest row becomes its frontier, and a

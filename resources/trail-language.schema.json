@@ -98,6 +98,34 @@
             "scenario_briefing": {
               "description": "Translated briefing text of a scenario mission, shown instead of the map's own description; omission keeps the original text.",
               "type": "string"
+            },
+            "events": {
+              "description": "Translated texts of the mission's events, by event id: the text of that event's say actions; omission keeps the original text.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "end_screen_line_01": {
+              "description": "Translated line 1 of this end's end of the trail (an end node with end_screen); omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_02": {
+              "description": "Translated line 2 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_03": {
+              "description": "Translated line 3 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_04": {
+              "description": "Translated line 4 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
+            },
+            "end_screen_line_05": {
+              "description": "Translated line 5 of this end's end of the trail; omission keeps the original line.",
+              "type": "string"
             }
           }
         }

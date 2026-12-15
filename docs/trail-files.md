@@ -128,7 +128,7 @@ A mission file of format 2 (`"format": 2`) may also have `win` and `lose`: who w
 
 A format-2 mission file may also set `map_events`: `true` runs the map's own events, made in the map editor, in a `skirmish` or `skirmish_scenario` mission as a scenario runs them; an event dated before the mission's start runs on its first day. In a `skirmish_scenario` the map's Win and Lose events end the mission as a win or a loss, and a loss on the same day wins over any win. Left out or `false`, the map's events don't run. `"map_events": { "fair": { "players": "everyone", "months": 600 } }` runs them too, and from the day a Traveling Fair's performers arrive the players named (as in `win`) get the Fair's popularity for that many months, or for the rest of the mission without `months`. A `scenario` mission always runs them. Saves keep the setting the game started with; Scenario Events' option "Scenario events in skirmish" switches it off for every mission.
 
-A format-2 mission file may also have `events`: each runs its actions on a day its own condition holds, in every mission type. With `for_each` an event is checked for each player named, as `them`; `every` brings it back that many months after a visit, `times` limits the visits (both counted per player), and `lasts` sets how many months the lasting effect of its actions holds. The first action is `fair`: the players named get a Traveling Fair's popularity. The format is [Scenario Events' rules](https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json). Saves keep the events the game started with.
+A format-2 mission file may also have `events`: each runs its actions on a day its own condition holds, in every mission type. With `for_each` an event is checked for each player named, as `them`; `every` brings it back that many months after a visit, `times` limits the visits (both counted per player), and `lasts` sets how many months the lasting effect of its actions holds. The first action is `fair`: the players named get a Traveling Fair's popularity; `say` shows a text in the game's message line. The format is [Scenario Events' rules](https://github.com/Krarilotus/ucp-extension-scenario-events/blob/main/schemas/rules.schema.json). Saves keep the events the game started with.
 
 ```json
 "events": [
@@ -138,6 +138,15 @@ A format-2 mission file may also have `events`: each runs its actions on a day i
 ```
 
 A format-2 mission file may also set `pillage`: `{ "percent": 50, "structures": ["walls", "granary", "round_tower"], "players": "you" }`. When one of the `players` destroys a listed structure of an enemy, they receive `percent` % (50 when left out) of its build cost, part by part; a wall tile counts as half a stone. Gold always arrives, goods only into a store with room. Structures are named as in `buildable`, except engines, the moat, braziers and the wall pieces; `walls` names every wall tile. Demolitions, cedes and a lost lord's buildings pay nothing.
+
+A format-2 mission file may also set `teams`, `{ "green": 2 }`: those players change to these teams on the game's first day (0 for no team); the briefing still shows the map's teams.
+
+A format-2 mission file may also have a trail memory. `remember` names outcomes, each with a condition as in `win`: at each win of the mission, an outcome is kept when its condition holds and dropped when it doesn't, so the last win counts; a chicken skip changes nothing. `remembered` gives a mission other rules while an outcome is kept: its fields (`win`, `lose`, `map_events`, `events`, `pillage`, `teams`) replace the mission's own as a game starts, in the order of the outcomes' names. The outcomes are kept per trail_id in the user data file `outcomes-<trail_id>.txt`; saves keep the rules their game started with.
+
+```json
+"remember": { "rat_killed_richard": { "lord_killed_by": { "player": "yellow", "killer": "orange" } } }
+"remembered": { "rat_killed_richard": { "teams": { "green": 2 } } }
+```
 
 A JSON source uses `json_folder` mission data, including when `data_mode` is omitted. For a route of files, each node names its mission file and position. Use `tools/convert_trail.py` to switch formats. See [Author a trail](../README.md#author-a-trail).
 
@@ -157,7 +166,7 @@ The mission data holds one set of texts, the default language. Each further lang
 }
 ```
 
-Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those.
+Validate language files with [the language-file schema](../resources/trail-language.schema.json). Missions are found by their number, or by their node id when the trail's route names its missions by file (`"door05": { ... }`). A text a language file does not have shows the mission data's text; strict mode lists those. A mission's `"events": { "fair-paid": "..." }` gives the text of the `say` actions of its event with that id. An end with an `end_screen` (see End screens) takes its lines as `end_screen_line_01` to `end_screen_line_05`.
 
 ## Strict mode
 Set `custom-skirmish-trails.csv.strict_format` in your profile or preset to see detailed startup diagnostics for CSV, mission, language and trail settings files. Leave it off for summary warnings.
@@ -313,6 +322,7 @@ A node has:
   number: its last mission). `"end": false` keeps a node from being that end. When no node is left,
   the trail has no end yet, for example a trail that gets one more mission each day: winning its
   last mission returns to the trail screen as other wins do, and a chicken still can't skip it.
+- `end_screen`: an end's own end of the trail, see below.
 - Other fields of a node are not used.
 
 A node can be played once its `requires` and `requires_any` are passed, its `unlock` holds and its
@@ -400,3 +410,42 @@ counts as passed, so progress from before the trail had its route is kept.
   themselves, were alive at the win. Other words after the node, such as a difficulty, are
   skipped. A skip with a chicken is not a win. Delete the
   file to start the trail's unlocks and rewards over.
+
+#### End screens (`end_screen`)
+
+An end node can show its own end of the trail, the screen the game plays when a trail is won. Each
+field replaces one part of the game's screen; what an end doesn't give stays the game's, and a trail
+without `end_screen` shows the game's screen.
+
+```json
+"castle": { "file": "missions/castle.json", "position": { "x": 200, "y": 170 },
+            "requires": ["forest", "river"], "end": true,
+            "end_screen": {
+              "text": ["The castle is yours.", "", "Your banner flies over the land.", "", "Thank you for playing."],
+              "background": "ending/castle.png",
+              "frames": ["ending/rat.png", null, null, null, "ending/saladin.png"],
+              "jester": "ending/jester.tgx",
+              "jester_video": "ending/jester.bik",
+              "videos": ["ending/rat.bik"],
+              "speech": ["ending/rat.wav", null, null, null, "ending/saladin.wav"]
+            } }
+```
+
+- `text`: the screen's five lines, in the trail's default language. A language file gives them for
+  this mission as `end_screen_line_01` to `end_screen_line_05` (see Language files). A line neither
+  gives, or `null`, keeps the game's line; `""` is an empty line. A line is cut to 1023 bytes.
+- `background`: the screen's picture (the game's `sktrail_win.tgx`), and `jester`: the jester's
+  picture (`jesterlast.tgx`). A .tgx is used as it is; a .png, .jpg or .bmp is turned into a .tgx in
+  the user data folder the first time the screen shows it. Use the size of the game's picture.
+- `jester_video`: the jester's Bink video (`action_jester.bik`, the size of the game's). The same
+  video plays in every frame during the jester's pass and the loop. A trail that replaces `jester`
+  and `jester_video` hides the game's jester.
+- `frames`, `videos`, `speech`: one entry per lord the screen shows, in the game's order: Rat, Snake,
+  Pig, Wolf, Saladin, Sultan, Richard, Caliph. `frames` are the lords' pictures (`endframe1.tgx` to
+  `endframe8.tgx`, as `background`), `videos` their Bink videos (.bik, the size of the game's) and
+  `speech` what they say (.wav). `null` or `""` keeps the game's file of that lord.
+
+Paths are relative to the trail settings file. A file that can't be opened is reported in the log,
+and the game's file is shown instead. The screen shows an end's `end_screen` after a win of that end;
+once it closes, the game's own texts and files are back. `end_screen` on a node that isn't an end is
+reported and not used.

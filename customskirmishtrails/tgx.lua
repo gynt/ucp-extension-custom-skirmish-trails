@@ -30,4 +30,25 @@ function tgx.convert(path, name)
   return target, picture.width, picture.height
 end
 
+---The .tgx file to show for the picture at `path` in place of the game's `original` (a .tgx path,
+---or nil with `originalWidth` and `originalHeight`): a .tgx is used as it is, any other picture is
+---turned into the .tgx `name` in the user data folder. A size other than the original's is logged.
+---Returns nil and the problem when the picture can't be read.
+function tgx.ready(path, name, original, originalWidth, originalHeight)
+  local result, width, height = path, nil, nil
+  if not path:lower():match("%.tgx$") then
+    local ok, made, madeWidth, madeHeight = pcall(tgx.convert, path, name)
+    if not ok or made == nil then return nil, tostring(made) end
+    result, width, height = made, madeWidth, madeHeight
+  else
+    width, height = tgx.size(path)
+    if width == nil then return nil, string.format("%s cannot be read as a .tgx file", tostring(path)) end
+  end
+  if original ~= nil then originalWidth, originalHeight = tgx.size(original) end
+  if originalWidth ~= nil and (width ~= originalWidth or height ~= originalHeight) then
+    log(WARNING, string.format("%s is %d x %d, not %d x %d", path, width, height, originalWidth, originalHeight))
+  end
+  return result
+end
+
 return tgx

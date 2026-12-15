@@ -23,7 +23,10 @@
 --     "win": { "when": { ... } }, "lose": { ... },   format 2 only
 --     "map_events": true or { "fair": { "players": "everyone", "months": 600 } },
 --     "events": [ { "id": "...", "when": { ... }, "do": [ { "fair": {} } ] } ]       format 2 only
---     "pillage": { "percent": 50, "structures": [ "walls", "granary" ], "players": "you" }
+--     "pillage": { "percent": 50, "structures": [ "walls", "granary" ], "players": "you" },
+--     "teams": { "green": 2 },
+--     "remember": { "outcome": condition },               format 2 only, trail memory (outcomes.lua)
+--     "remembered": { "outcome": { "teams": { ... } } }  format 2 only, rule values while kept
 --   }
 --
 local missionjson = {}
@@ -37,9 +40,13 @@ local RULE_FIELDS = {
   map_events = { types = { boolean = true, table = true }, name = "true, false or an object" },
   events = { types = { table = true }, name = "a list" },
   pillage = { types = { table = true }, name = "an object" },
+  teams = { types = { table = true }, name = "an object" },
 }
--- csv cells -> the mission's rules ({ win, lose, map_events, events, pillage }) of a format 2 file
+-- csv cells -> the mission's rules ({ win, lose, map_events, events, pillage, teams }) of a format 2
+-- file
 local rulesOf = setmetatable({}, { __mode = "k" })
+-- csv cells -> the mission's memory fields ({ remember, remembered }) of a format 2 file
+local memoryOf = setmetatable({}, { __mode = "k" })
 
 local ADVANTAGE = { "human_large", "human_small", "neutral", "ai_small", "ai_large" }
 local START_MODE = { "normal", "crusader", "deathmatch" }
@@ -108,6 +115,27 @@ local STRUCTURED_FIELDS = {
 }
 for _, group in ipairs(GROUPS) do
   STRUCTURED_FIELDS[group.key] = true
+end
+
+---`value` of remember or remembered (`key`): outcome names (letters, digits, _ and -) with an
+---object each, for remembered of rule fields. Raises an error otherwise.
+local function readOutcomes(value, key, file)
+  local problem = string.format("%s: %s must be an object of outcome names (letters, digits, _ and -) "
+    .. "and objects", file, key)
+  if type(value) ~= "table" then error(problem) end
+  for name, values in pairs(value) do
+    if type(name) ~= "string" or not name:match("^[%w_%-]+$") or type(values) ~= "table" then
+      error(problem)
+    end
+    for field, rule in pairs(key == "remembered" and values or {}) do
+      local spec = RULE_FIELDS[field]
+      if spec == nil or not spec.types[type(rule)] then
+        error(string.format("%s: remembered.%s.%s is not a rule field of the right type", file, name,
+          tostring(field)))
+      end
+    end
+  end
+  return value
 end
 
 local function checkArray(values, limit, where)
@@ -191,7 +219,7 @@ function missionjson.toRow(data, reverseMapping, file)
   if mapType ~= "string" or type(data.players) ~= "table" or #data.players == 0 then
     error(file .. ": expected flat mission columns or a structured mission with players")
   end
-  local rules = nil
+  local rules, memory = nil, nil
   for key, value in pairs(data) do
     if data.format == missionjson.LATEST and RULE_FIELDS[key] then
       if not RULE_FIELDS[key].types[type(value)] then
@@ -204,6 +232,9 @@ function missionjson.toRow(data, reverseMapping, file)
         rules = rules or {}
         rules[key] = value
       end
+    elseif data.format == missionjson.LATEST and (key == "remember" or key == "remembered") then
+      memory = memory or {}
+      memory[key] = readOutcomes(value, key, file)
     elseif data.format == missionjson.LATEST and not STRUCTURED_FIELDS[key] then
       log(WARNING, string.format("%s: unrecognized mission field %s; ignored", file, tostring(key)))
     elseif not STRUCTURED_FIELDS[key] then
@@ -211,7 +242,7 @@ function missionjson.toRow(data, reverseMapping, file)
     end
   end
   local cells = {}
-  rulesOf[cells] = rules
+  rulesOf[cells], memoryOf[cells] = rules, memory
   cells.map_name = cellOf(data.map_name, file .. ": map_name")
   cells.mission_name = cellOf(data.mission_name, file .. ": mission_name")
   for _, column in ipairs({ "mission_type", "difficulty_scaling", "scenario_briefing", "scenario_player_name", "scenario_campfire",
@@ -277,10 +308,15 @@ function missionjson.toRow(data, reverseMapping, file)
   return cells
 end
 
----The rules (win, lose, map_events, events, pillage) of the mission file that gave `cells`
+---The rules (win, lose, map_events, events, pillage, teams) of the mission file that gave `cells`
 ---(toRow), or nil.
 function missionjson.rules(cells)
   return cells and rulesOf[cells]
+end
+
+---The memory fields (remember, remembered) of the mission file that gave `cells` (toRow), or nil.
+function missionjson.memory(cells)
+  return cells and memoryOf[cells]
 end
 
 return missionjson

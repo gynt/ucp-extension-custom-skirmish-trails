@@ -358,6 +358,26 @@
       "required": ["structures"],
       "additionalProperties": false
     },
+    "teams": {
+      "description": "Format 2: puts players on other teams on the game's first day: a colour and its team, 0 for none. Scenario Events' rules.",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 8 }
+    },
+    "remember": {
+      "description": "Format 2: outcomes of this mission for later missions of the trail. At each win of the mission an outcome is kept when its condition (Scenario Events' rules) holds and dropped when it doesn't.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_-]+$" },
+      "additionalProperties": { "type": "object", "minProperties": 1, "maxProperties": 1 }
+    },
+    "remembered": {
+      "description": "Format 2: while an outcome of the trail is kept, its rule fields (win, lose, map_events, events, pillage, teams) replace the mission's own as a game starts; outcomes apply in the order of their names.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_-]+$" },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "enum": ["win", "lose", "map_events", "events", "pillage", "teams"] }
+      }
+    },
     "extra": {
       "description": "Additional CSV columns as text, with conflicting values overriding structured fields; omit if you have none.",
       "type": "object",
@@ -372,7 +392,7 @@
     "players"
   ],
   "if": { "properties": { "format": { "const": 1 } } },
-  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] }, { "required": ["events"] }, { "required": ["pillage"] } ] } },
+  "then": { "not": { "anyOf": [ { "required": ["win"] }, { "required": ["lose"] }, { "required": ["map_events"] }, { "required": ["events"] }, { "required": ["pillage"] }, { "required": ["teams"] }, { "required": ["remember"] }, { "required": ["remembered"] } ] } },
   "definitions": {
     "rule": {
       "type": "object",
